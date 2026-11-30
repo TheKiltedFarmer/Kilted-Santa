@@ -618,6 +618,19 @@
   </section>
 </main>
 
+<section class="wrap thanks-wall" id="places" hidden>
+  <div id="dropoff" hidden>
+    <h2>🎁 Where adopters bring gifts</h2>
+    <p class="hint">Adopted a family? Bring your wrapped gifts here, with your family number (like KS-012) on every gift. Our Santas take it from there.</p>
+    <div class="ty-grid" id="dropoff-list"></div>
+  </div>
+  <div id="bins" hidden style="margin-top:22px">
+    <h2>🧸 Toy donation bins</h2>
+    <p class="hint">Want to help but can't adopt a whole family? Drop off a new toy at any of these local spots.</p>
+    <div class="ty-grid" id="bins-list"></div>
+  </div>
+</section>
+
 <section class="wrap thanks-wall" id="thanks" hidden aria-labelledby="thanks-title">
   <h2 id="thanks-title">💚 Thank you, neighbors!</h2>
   <p class="hint">These local businesses, churches and sponsors are helping make Christmas happen for families in Jackson County. Please thank them with your business!</p>
@@ -1130,7 +1143,11 @@ function deliveryBox(familyId, contact, res) {
   const spots = res.dropSpots || [];
   if (!selfDeliver && spots.length) {
     const ul = el("ul"); ul.style.margin = "4px 0 8px"; ul.style.paddingLeft = "20px";
-    spots.forEach(x => ul.append(el("li", null, x.name + ": " + x.address)));
+    spots.forEach(x => {
+      const li = el("li", null, x.name + (x.main ? " ⭐ (main drop-off)" : "") + ": " + x.address + (x.notes ? " · " + x.notes : "") + " ");
+      const a = el("a", null, "Directions"); a.href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(x.name + ", " + x.address);
+      a.target = "_blank"; a.rel = "noopener"; li.append(a); ul.append(li);
+    });
     box.append(el("b", null, "📍 Drop-off spots"), ul);
   } else if (!selfDeliver) {
     box.append(el("p", "hint", "Not sure where to drop off? Send the crew a message below and an ELF will let you know."));
@@ -1568,6 +1585,26 @@ async function loadThanks() {
     const r = await fetch(CONFIG.SCRIPT_URL + "?action=families&t=" + Date.now());
     const j = await r.json();
     const list = (j && j.thanks) || [];
+    // Locations: adopter drop-offs (plus any business marked as one on the thank-you board) and toy bins
+    const locs = (j && j.locations) || [];
+    const placeCard = x => {
+      const c = el("div", "ty");
+      c.append(el("b", null, x.name + (x.main ? " ⭐" : "")));
+      if (x.main) c.append(el("div", "gave", "Our main gift drop-off"));
+      c.append(el("div", "gave", "📍 " + x.address));
+      const notes = x.notes || x.note;
+      if (notes) c.append(el("div", "note", notes));
+      const a = el("a", null, "Directions →"); a.href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(x.name + ", " + x.address);
+      a.target = "_blank"; a.rel = "noopener"; const d = el("div"); d.style.marginTop = "6px"; d.append(a); c.append(d);
+      return c;
+    };
+    const drops = locs.filter(x => x.kind === "Adopter gift drop-off");
+    list.filter(x => x.dropoff && x.address && !drops.some(y => y.name.toLowerCase() === x.name.toLowerCase())).forEach(x => drops.push(x));
+    const bins = locs.filter(x => x.kind === "Toy donation bin");
+    if (drops.length) { drops.forEach(x => $("#dropoff-list").append(placeCard(x))); $("#dropoff").hidden = false; }
+    if (bins.length) { bins.forEach(x => $("#bins-list").append(placeCard(x))); $("#bins").hidden = false; }
+    if (drops.length || bins.length) $("#places").hidden = false;
+    if (startHash === "dropoff" || startHash === "bins") setTimeout(() => { const t = $("#" + startHash); (t && !t.hidden ? t : $("#places")).scrollIntoView({ block: "start" }); }, 50);
     if (!list.length) return;
     const card = (x, cls) => {
       const c = el("div", "ty" + (cls && cls !== "drop" ? " " + cls : ""));
@@ -1589,13 +1626,11 @@ async function loadThanks() {
       const g = el("div", "ty-grid"); items.forEach(x => g.append(card(x, cls)));
       box.append(el("h3", null, title), g);
     };
-    section("thanks-drop", "📍 Drop off gifts here", list.filter(x => x.dropoff && x.address), "drop");
-    if ($("#thanks-drop").childNodes.length) $("#thanks-drop").append(el("p", "hint", "Please put your family number (like KS-012) on every gift."));
+
     section("thanks-sponsors", "🌟 Our sponsors", list.filter(x => /corporate/i.test(x.kind)), "sponsor");
     section("thanks-local", "🏪 Local businesses & friends", list.filter(x => !/corporate/i.test(x.kind)));
     $("#thanks").hidden = false;
     if (startHash === "thanks") setTimeout(() => $("#thanks").scrollIntoView({ block: "start" }), 50);
-    if (startHash === "dropoff") setTimeout(() => ($("#thanks-drop").childNodes.length ? $("#thanks-drop") : $("#thanks")).scrollIntoView({ block: "start" }), 50);
   } catch (e) { /* the wall is a nice extra; the page works without it */ }
 }
 loadThanks();

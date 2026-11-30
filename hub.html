@@ -558,7 +558,7 @@ function go(tab, extra) { Object.assign(ui, extra || {}); ui.tab = tab; render()
 
 /* ---------- render shell ---------- */
 const TABS = [
-  ["home", "🏠 Home"], ["chat", "💬 Chat"], ["cheers", "🎉 Cheers"], ["tasks", "✅ Tasks"], ["families", "🎁 Families"], ["routes", "🛷 Routes"], ["crew", "🧝 Crew"], ["stories", "📣 Stories"], ["thanks", "💚 Thank-yous"], ["print", "🖨️ Printables"]
+  ["home", "🏠 Home"], ["chat", "💬 Chat"], ["cheers", "🎉 Cheers"], ["tasks", "✅ Tasks"], ["families", "🎁 Families"], ["routes", "🛷 Routes"], ["places", "📍 Locations"], ["crew", "🧝 Crew"], ["stories", "📣 Stories"], ["thanks", "💚 Thank-yous"], ["print", "🖨️ Printables"]
 ];
 function render(force) {
   if (!S || !me) return;
@@ -580,7 +580,7 @@ function render(force) {
     class: "tab", role: "tab", "aria-selected": String(ui.tab === id), onclick: () => go(id)
   }, label, counts[id] ? h("span", { class: "count", text: counts[id] }) : null)));
   const y = window.scrollY;
-  const view = { home: viewHome, chat: viewChat, cheers: viewCheers, tasks: viewTasks, families: viewFamilies, routes: viewRoutes, crew: viewCrew, stories: viewStories, thanks: viewThanks, print: viewPrint }[ui.tab]();
+  const view = { home: viewHome, chat: viewChat, cheers: viewCheers, tasks: viewTasks, families: viewFamilies, routes: viewRoutes, places: viewPlaces, crew: viewCrew, stories: viewStories, thanks: viewThanks, print: viewPrint }[ui.tab]();
   $("#view").replaceChildren(view);
   restoreDrafts(view);
   window.scrollTo({ top: y });
@@ -1158,30 +1158,88 @@ function adoptersView(list) {
             me.isAdopt && !f.contacted ? "📞 family not contacted yet" : ""].filter(Boolean).join(" · ") })),
         h("span", { "aria-hidden": "true" }, "›")))))));
 }
-/* ---------- drop-off spots: one list to share with adopters ---------- */
-function dropSpots() { return (S.sponsors || []).filter(x => x.dropoff && x.address); }
-const dropLive = x => x.isPublic && x.status !== "Asked";
-function dropoffText() {
-  return "🎁 Kilted Santa gift drop-off spots\n\n" +
-    dropSpots().filter(dropLive).map(x => "• " + x.name + ": " + x.address + (x.note ? "\n   " + x.note : "")).join("\n") +
-    "\n\nPlease put your family number (like KS-012) on every gift. Thank you for being someone's Christmas! 🎄" +
-    "\n\nThe list stays up to date here: " + new URL("#dropoff", S.publicUrl || location.href).href;
+/* ---------- LOCATIONS: adopter gift drop-offs + toy donation bins, added by any ELF ---------- */
+const KIND_DROP = "Adopter gift drop-off", KIND_BIN = "Toy donation bin";
+const placeLink = kind => new URL(kind === KIND_BIN ? "#bins" : "#dropoff", S.publicUrl || location.href).href;
+const needsStreet = x => !/\d/.test(x.address);
+function placesOf(kind) { return (S.locations || []).filter(x => x.kind === kind); }
+function placesText(kind) {
+  const list = placesOf(kind).filter(x => x.isPublic);
+  return kind === KIND_BIN
+    ? "🧸 Kilted Santa toy donation bins\n\nDrop off a new toy for a local kid at any of these:\n\n" +
+      list.map(x => "• " + x.name + ": " + x.address + (x.notes ? "\n   " + x.notes : "")).join("\n") +
+      "\n\nThank you for being someone's Christmas! 🎄\nAlways up to date: " + placeLink(kind)
+    : "🎁 Kilted Santa gift drop-off spots\n\nPlease bring your wrapped gifts, with your family number (like KS-012) on every gift, to:\n\n" +
+      list.map(x => "• " + x.name + (x.main ? " ⭐ main drop-off" : "") + ": " + x.address + (x.notes ? "\n   " + x.notes : "")).join("\n") +
+      "\n\nThank you for being someone's Christmas! 🎄\nAlways up to date: " + placeLink(kind);
 }
+function placeForm(x, kind) {
+  const form = h("form", { class: "card stack", "data-draft": "place:" + (x ? x.id : "new-" + kind), style: "border:2px solid var(--gold)", onsubmit: async e => {
+      e.preventDefault(); const fd = new FormData(form);
+      if (!String(fd.get("name") || "").trim() || !String(fd.get("address") || "").trim()) { toast("Add a name and an address.", true); return; }
+      const r = await act($("button[type=submit]", form), "location_save", { id: x ? x.id : "", kind: fd.get("kind"), name: fd.get("name"), address: fd.get("address"),
+        notes: fd.get("notes"), isPublic: fd.get("isPublic") === "on", main: me.isAdopt ? fd.get("main") === "on" : undefined });
+      if (r) { ui.placeEdit = null; delete ui.drafts["place:" + (x ? x.id : "new-" + kind)]; render(true); }
+    } },
+    h("b", null, x ? "Edit " + x.name : kind === KIND_BIN ? "＋ Add a toy donation bin" : "＋ Add a gift drop-off spot"),
+    h("label", { class: "f" }, "What kind of spot", h("select", { name: "kind" }, [KIND_DROP, KIND_BIN].map(k => opt(k, k === KIND_DROP ? "🎁 Adopter gift drop-off (wrapped gifts for a family)" : "🧸 Toy donation bin (anyone can drop a toy)", (x ? x.kind : kind) === k)))),
+    h("label", { class: "f" }, "Name", h("input", { type: "text", name: "name", maxlength: 120, value: x ? x.name : "", placeholder: kind === KIND_BIN ? "e.g. Concord Meats" : "e.g. The Old Church" })),
+    h("label", { class: "f" }, "Street address", h("input", { type: "text", name: "address", maxlength: 200, value: x ? x.address : "", placeholder: "123 Main St, Concord, MI" })),
+    h("label", { class: "f" }, "Hours or notes (optional)", h("input", { type: "text", name: "notes", maxlength: 300, value: x ? x.notes : "", placeholder: "e.g. Mon–Sat 9–6, bin by the register" })),
+    h("label", { class: "row small" }, h("input", { type: "checkbox", name: "isPublic", checked: x ? x.isPublic : true, style: "width:18px;height:18px;accent-color:var(--green)" }), "Show it on the shareable list"),
+    me.isAdopt ? h("label", { class: "row small" }, h("input", { type: "checkbox", name: "main", checked: x ? x.main : false, style: "width:18px;height:18px;accent-color:var(--green)" }), "⭐ Main spot (listed first)") : null,
+    h("div", { class: "row" }, h("button", { class: "btn sm", type: "submit" }, "Save"),
+      h("button", { class: "btn ghost sm", type: "button", onclick: () => { ui.placeEdit = null; render(true); } }, "Cancel"),
+      x && (me.isAdopt || x.addedBy === me.name) ? h("button", { class: "btn ghost sm", type: "button", style: "margin-left:auto", onclick: async e => {
+        if (!confirmInline(e.currentTarget, "Remove it?")) return;
+        if (await act(e.currentTarget, "location_delete", { id: x.id })) { ui.placeEdit = null; render(true); } } }, "Remove") : null));
+  return form;
+}
+function placeCard(x) {
+  if (ui.placeEdit === x.id) return placeForm(x, x.kind);
+  return h("div", { class: "card" },
+    h("div", { class: "row" }, h("b", { style: "font-size:17px", text: x.name }),
+      x.main ? h("span", { class: "badge b-adopted", text: "⭐ Main drop-off" }) : null,
+      !x.isPublic ? h("span", { class: "badge b-pending", text: "Hidden from the list" }) : null),
+    h("div", { class: "small", style: "margin-top:4px", text: "📍 " + x.address }),
+    needsStreet(x) ? h("div", { class: "small", style: "color:var(--red);font-weight:700", text: "Needs a street address so people can find it. Tap Edit to add it." }) : null,
+    x.notes ? h("div", { class: "small muted", text: x.notes }) : null,
+    h("div", { class: "row", style: "margin-top:8px" },
+      h("a", { class: "btn ghost sm", href: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(x.name + ", " + x.address), target: "_blank", rel: "noopener" }, "🗺️ Directions"),
+      h("button", { class: "btn ghost sm", onclick: () => { ui.placeEdit = x.id; render(true); } }, "✏️ Edit"),
+      h("span", { class: "tiny muted", style: "margin-left:auto", text: "added by " + firstName(x.addedBy) })));
+}
+function placeSection(kind, title, sub) {
+  const list = placesOf(kind);
+  return h("div", { class: "stack" },
+    h("div", { class: "section-title" }, h("h2", null, title)),
+    h("p", { class: "small muted", style: "margin:-6px 0 0" }, sub),
+    list.some(x => x.isPublic) ? h("div", { class: "row" },
+      h("button", { class: "btn sm", onclick: () => copyText(placesText(kind)) }, "📋 Copy the list to share"),
+      h("button", { class: "btn ghost sm", onclick: () => copyText(placeLink(kind)) }, "🔗 Copy the link"),
+      h("a", { class: "btn ghost sm", href: placeLink(kind), target: "_blank", rel: "noopener" }, "👀 See the public page")) : null,
+    list.length ? list.map(placeCard) : h("div", { class: "card empty", text: "None yet. Add the first one!" }),
+    ui.placeEdit === "new-" + kind ? placeForm(null, kind)
+      : h("div", null, h("button", { class: "btn ghost", onclick: () => { ui.placeEdit = "new-" + kind; render(true); } }, kind === KIND_BIN ? "＋ Add a toy donation bin" : "＋ Add a gift drop-off spot")));
+}
+function viewPlaces() {
+  return h("div", { class: "stack" },
+    h("div", { class: "section-title", style: "margin-top:0" }, h("h2", null, "📍 Locations")),
+    h("p", { class: "small muted", style: "margin:-6px 0 0" }, "Any ELF can add a spot or fix one. Each list has its own link that stays up to date, so you can share it once and it's always right."),
+    placeSection(KIND_DROP, "🎁 Adopter gift drop-offs", "Where adopters bring wrapped gifts for their family. These show on every adopter's page and in their emails."),
+    placeSection(KIND_BIN, "🧸 Toy donation bins", "Businesses with a bin where anyone can drop off a new toy."));
+}
+// Short version for the Families and Thank-yous tabs
 function dropoffCard() {
-  const all = dropSpots(), live = all.filter(dropLive);
-  const link = new URL("#dropoff", S.publicUrl || location.href).href;
+  const list = placesOf(KIND_DROP).filter(x => x.isPublic);
   return h("div", { class: "card", id: "dropoffs" },
     h("div", { class: "row" }, h("h3", { style: "font-size:19px;margin:0" }, "📍 Gift drop-off spots"),
-      h("span", { class: "small muted", text: live.length ? plural(live.length, "spot", "spots") + " adopters can see" : "none listed yet" })),
-    all.length ? h("div", { class: "stack", style: "margin-top:8px;gap:6px" }, all.map(x => h("div", { class: "small" },
-      h("b", { text: x.name }), " · " + x.address,
-      x.note ? h("div", { class: "muted", text: x.note }) : null,
-      dropLive(x) ? null : h("div", { style: "color:var(--red);font-weight:700", text: x.status === "Asked" ? "Not shown to adopters yet: still marked “Asked” on the Thank-yous tab." : "Not shown to adopters yet: “OK to list publicly” isn't checked on the Thank-yous tab." }))))
-      : h("p", { class: "small", style: "margin:8px 0 0" }, "Add each business that takes gifts on the 💚 Thank-yous tab and check “Drop-off spot”. Put their hours in the thank-you note so adopters see them."),
-    live.length ? h("div", { class: "row", style: "margin-top:10px" },
-      h("button", { class: "btn sm", onclick: () => copyText(dropoffText()) }, "📋 Copy the list for adopters"),
-      h("button", { class: "btn ghost sm", onclick: () => copyText(link) }, "🔗 Copy the link"),
-      h("span", { class: "tiny muted", text: "Adopters also see these on their own page." })) : null);
+      h("button", { class: "linkish small", style: "margin-left:auto", onclick: () => go("places") }, "Add or edit on 📍 Locations →")),
+    list.length ? h("div", { class: "stack", style: "margin-top:8px;gap:4px" }, list.map(x => h("div", { class: "small" }, h("b", { text: x.name + (x.main ? " ⭐" : "") }), " · " + x.address)))
+      : h("p", { class: "small", style: "margin:8px 0 0" }, "None yet. Add them on the 📍 Locations tab."),
+    list.length ? h("div", { class: "row", style: "margin-top:10px" },
+      h("button", { class: "btn sm", onclick: () => copyText(placesText(KIND_DROP)) }, "📋 Copy the list for adopters"),
+      h("button", { class: "btn ghost sm", onclick: () => copyText(placeLink(KIND_DROP)) }, "🔗 Copy the link")) : null);
 }
 /* ---------- quick review: one pending family at a time, oldest first ---------- */
 function reviewView() {
