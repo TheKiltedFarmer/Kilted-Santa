@@ -967,6 +967,16 @@ function resourceForm(x) {
       h("button", { class: "btn ghost sm", type: "button", onclick: () => { ui.resEdit = null; delete ui.drafts[key]; render(true); } }, "Cancel")));
   return form;
 }
+const isGive = x => /^Give it forward/.test(x.category || "");
+const giveUrl = () => S.giveUrl || new URL("giveforward.html", S.publicUrl || location.href).href;
+const giveShare = () => "🤝 Give it forward: family-friendly ways to help others in Jackson County this Christmas, many of them great with kids. " + giveUrl();
+function giveCard() {
+  return h("div", { class: "card", style: "background:linear-gradient(135deg,#fff,#fdf6e6)" },
+    h("div", { class: "row" }, h("h3", { style: "font-size:18px;margin:0" }, "🤝 Give it forward"),
+      h("a", { class: "btn ghost sm", href: giveUrl(), target: "_blank", rel: "noopener", style: "margin-left:auto" }, "See the page ↗")),
+    h("p", { class: "small", style: "margin:6px 0 8px" }, "Family-friendly places to volunteer and simple ways to help from home. For any family who wants to give back, including families we've helped. Lots of them do."),
+    h("button", { class: "btn ghost sm", onclick: () => copyText(giveShare()) }, "🔗 Copy the link to share"));
+}
 function helpListCard() {
   const list = S.resources || [];
   const stale = list.filter(x => x.show && (!x.checked || olderThan(x.checked, 21))).length;
@@ -975,14 +985,16 @@ function helpListCard() {
     h("div", { class: "row" },
       h("h3", { style: "font-size:18px;margin:0" }, "📋 Christmas help list for families"),
       h("a", { class: "btn ghost sm", href: S.helpUrl || "help.html", target: "_blank", rel: "noopener", style: "margin-left:auto" }, "See the page ↗")),
-    h("p", { class: "small", style: "margin:0" }, list.filter(x => x.show).length + " programs around the county (toys, meals, coats, heat & bills), each with a link to apply. Every family gets this link in their sign-up email." + (stale ? " " + stale + " still need an ELF to call and confirm this year's dates." : "")),
+    h("p", { class: "small", style: "margin:0" }, list.filter(x => x.show && !isGive(x)).length + " programs around the county (toys, meals, coats, heat & bills), each with a link to apply. Every family gets this link in their sign-up email." + (stale ? " " + stale + " still need an ELF to call and confirm this year's dates." : "")),
     h("div", { class: "row" },
       me.isLead && S.helpListUnsent ? h("button", { class: "btn sm", onclick: e => { const b = e.currentTarget; if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Tap again to email " + S.helpListUnsent + " families"; return; } act(b, "helplist_send", {}); } },
         "✉️ Email it to " + S.helpListUnsent + " famil" + (S.helpListUnsent === 1 ? "y" : "ies") + " who haven't gotten it") : null,
       h("button", { class: "btn ghost sm", onclick: () => { ui.resOpen = !open; render(true); } }, open ? "Hide the list" : "✏️ Update the list"),
       h("button", { class: "btn ghost sm", onclick: () => copyText("Other Christmas help in Jackson County (toys, meals, coats, heat & bills), with links to apply: " + (S.helpUrl || "")) }, "🔗 Copy link")),
+    h("div", { class: "small", style: "border-top:1px solid var(--line);padding-top:8px" }, "🤝 Also on this list: " + list.filter(x => x.show && isGive(x)).length + " “Give it forward” ways families can help others. ",
+      h("a", { href: giveUrl(), target: "_blank", rel: "noopener" }, "See that page"), " · ", h("button", { class: "linkish small", onclick: () => copyText(giveShare()) }, "copy its link")),
     open ? h("div", { class: "stack" },
-      h("p", { class: "small muted", style: "margin:0" }, "Dates change every year. When you call a program or see their new dates, update it here and tap \"Checked today.\""),
+      h("p", { class: "small muted", style: "margin:0" }, "Dates change every year. When you call a program or see their new dates, update it here and tap \"Checked today.\" Places with a “Give it forward” category show on the Give it forward page instead of the help page."),
       ui.resEdit === "new" ? resourceForm(null) : h("div", null, h("button", { class: "btn sm", onclick: () => { ui.resEdit = "new"; render(true); } }, "＋ Add a program")),
       list.map(x => ui.resEdit === x.id ? resourceForm(x) : h("div", { class: "help-item", style: "align-items:flex-start" },
         h("div", { class: "grow" },
@@ -1227,7 +1239,8 @@ function viewPlaces() {
     h("div", { class: "section-title", style: "margin-top:0" }, h("h2", null, "📍 Locations")),
     h("p", { class: "small muted", style: "margin:-6px 0 0" }, "Any ELF can add a spot or fix one. Each list has its own link that stays up to date, so you can share it once and it's always right."),
     placeSection(KIND_DROP, "🎁 Adopter gift drop-offs", "Where adopters bring wrapped gifts for their family. These show on every adopter's page and in their emails."),
-    placeSection(KIND_BIN, "🧸 Toy donation bins", "Businesses with a bin where anyone can drop off a new toy."));
+    placeSection(KIND_BIN, "🧸 Toy donation bins", "Businesses with a bin where anyone can drop off a new toy."),
+    giveCard());
 }
 // Short version for the Families and Thank-yous tabs
 function dropoffCard() {

@@ -84,7 +84,7 @@
   <div id="list"><div class="card empty">Loading Christmas help…</div></div>
   <p class="back"><a class="btn ghost" href="./">← Back to the Kilted Santa Project</a></p>
 </main>
-<footer>Know a program we missed? Let us know through the <a href="./">Kilted Santa page</a>. Thank you for being someone's Christmas. 🎄</footer>
+<footer><p style="margin:0 0 10px">🤝 Want to help others this season too? <a href="giveforward.html">Give it forward</a>.</p>Know a program we missed? Let us know through the <a href="./">Kilted Santa page</a>. Thank you for being someone's Christmas. 🎄</footer>
 <div class="tartan" aria-hidden="true"></div>
 
 <script>
@@ -116,7 +116,7 @@ async function load() {
   const box = document.getElementById("list");
   try {
     const res = await fetch(SCRIPT_URL + "?action=resources&t=" + Date.now()).then(r => r.json());
-    const list = (res && res.resources) || [];
+    const list = ((res && res.resources) || []).filter(r => !/^Give it forward/.test(r.category || ""));
     if (!list.length) { box.replaceChildren(el("div", "card empty", "We're putting this list together. Please check back soon, or call 2-1-1.")); return; }
     const cats = (res.categories || []).filter(c => list.some(r => r.category === c));
     list.forEach(r => { if (!cats.includes(r.category)) cats.push(r.category); });
