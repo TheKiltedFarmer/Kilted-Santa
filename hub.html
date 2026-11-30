@@ -601,13 +601,18 @@ function viewHome() {
     stat(F.filter(f => !isSwing(f)).length, "families signed up", () => go("families", { famFilter: "all" })),
     stat(by("Swing-by request"), "swing-by requests 🎅", () => go("routes")),
     me.isAdopt ? stat(by("Pending review"), "need review", () => go("families", { review: by("Pending review") > 0, famFilter: "Pending review" }), by("Pending review") > 0) : null,
-    stat(by("Available"), "waiting for an adopter", () => go("families", { famFilter: "Available" })),
+    stat(F.filter(f => f.status === "Available" && !f.onHold).length, "waiting for an adopter", () => go("families", { famFilter: "Available" })),
+    F.some(f => f.onHold) ? stat(F.filter(f => f.onHold).length, "on hold ⏸", () => go("families", { famFilter: "hold" })) : null,
     stat(by("Adopted"), "adopted", () => go("families", { famFilter: "Adopted" })),
+    stat(people().kidsAdopted, "👧🧒 adopted children", () => go("families", { famFilter: "adopters" })),
+    stat(people().adultsAdopted, "🧑 adopted adults", () => go("families", { famFilter: "adopters" })),
+    stat(people().kidsWaiting, "🎁 children still waiting", () => go("families", { famFilter: "Available" })),
     stat(wrapped, "wrapped & ready", () => go("families", { famFilter: "Adopted" })),
     stat(by("Delivered"), "delivered 🎅", () => go("families", { famFilter: "Delivered" })),
     stat(S.tasks.filter(t => t.status === "Open").length, "open tasks", () => go("tasks", { taskFilter: "open" })),
     stat(S.crew.filter(c => c.access === "Approved").length, "ELVES on the crew", () => go("crew"))
   );
+  const copyNums = h("button", { class: "btn ghost sm", style: "align-self:flex-start", onclick: () => copyText(numbersPost()) }, "📋 Copy these numbers for a post");
 
   const mine = S.tasks.filter(t => t.claimedBy === me.name && t.status !== "Done");
   return h("div", { class: "stack" },
@@ -616,7 +621,7 @@ function viewHome() {
       h("p", { class: "muted", style: "margin:6px 0 0" }, roleLine),
       h("div", { class: "row", style: "margin-top:10px" }, h("a", { class: "btn ghost sm", href: "guide.html" }, "📖 ELF Guide: how the hub works & ways to help"))),
     me.isAdopt ? needsAttention() : null,
-    stats,
+    stats, copyNums,
     gfmCard(true),
     h("div", { class: "section-title" }, h("h2", null, "Ways to help right now"), h("button", { class: "btn sm gold", onclick: () => go("tasks", { newTask: {} }) }, "+ Post a task")),
     h("div", { class: "card" }, waysToHelp()),
@@ -705,6 +710,9 @@ function needsAttention() {
     [pend.some(f => olderThan(f.submitted, 3)) ? "Some have waited 3+ days" : "", flagged ? flagged + " flagged or outside the area" : ""].filter(Boolean).join(" · ") || "Check their proof and approve them",
     "⚡ Review", () => go("families", { review: true, famFilter: "Pending review" }));
   const adopted = F.filter(f => f.status === "Adopted");
+  const held = F.filter(f => f.onHold);
+  if (me.isAdopt) add(held.length, "⏸", plural(held.length, "family is", "families are") + " on hold",
+    idList(held) + " · take them off hold once it's sorted, so they don't get forgotten", "See them", () => go("families", { famFilter: "hold" }));
   const famWaiting = F.filter(familyWrote);
   add(famWaiting.length, "💬", plural(famWaiting.length, "family is", "families are") + " waiting on a reply",
     idList(famWaiting) + " · they wrote in from their sign-up page. Reply from the family's card.", "Reply", () => go("families", { famFilter: "messages" }));
@@ -769,6 +777,25 @@ async function resendAll(btn) {
   const r = await act(btn, "crew_resend_all", {});
   const t = r && r.extra && r.extra.textOnly;
   if (t && t.length) showCode({ ...t[0], emailed: false, existing: true });
+}
+// People, not just families: for posts and for the crew to see the real reach.
+function people() {
+  const fams = S.families.filter(f => !isSwing(f));
+  const adopted = fams.filter(f => ["Adopted", "Delivered"].includes(f.status));
+  const waiting = fams.filter(f => f.status === "Available" && !f.onHold);
+  const kids = l => l.reduce((n, f) => n + f.kids.length, 0), adults = l => l.reduce((n, f) => n + (f.adultsN || 0), 0);
+  return { signedUp: fams.length, adopted: adopted.length, kidsAdopted: kids(adopted), adultsAdopted: adults(adopted),
+           waiting: waiting.length, kidsWaiting: kids(waiting), delivered: fams.filter(f => f.status === "Delivered").length };
+}
+function numbersPost() {
+  const n = people(), crew = S.crew.filter(c => c.access === "Approved").length;
+  return "🎄 Kilted Santa update 🎄\n\n" +
+    "🎁 " + plural(n.adopted, "family", "families") + " adopted: " + plural(n.kidsAdopted, "kid", "kids") + (n.adultsAdopted ? " and " + plural(n.adultsAdopted, "adult", "adults") : "") + " who'll have a merrier Christmas\n" +
+    (n.waiting ? "💚 " + plural(n.waiting, "family", "families") + " (" + plural(n.kidsWaiting, "kid", "kids") + ") still waiting for someone to adopt them\n" : "") +
+    (n.delivered ? "🛷 " + plural(n.delivered, "family", "families") + " already delivered\n" : "") +
+    "📝 " + plural(n.signedUp, "family has", "families have") + " asked for help this year\n" +
+    "🧝 " + plural(crew, "volunteer ELF", "volunteer ELVES") + " on the crew\n\n" +
+    "Adopt a family or join the crew: " + (S.publicUrl || "");
 }
 function stat(n, label, onclick, alert) {
   return h("button", { class: "stat" + (alert ? " alert" : ""), onclick }, h("b", { text: n }), h("span", { text: label }));
@@ -1052,10 +1079,10 @@ function viewFamilies() {
   if (!ui.famFilter) ui.famFilter = me.isAdopt && F.some(f => f.status === "Pending review") ? "Pending review" : "all";
   const filters = [
     me.isAdopt ? ["Pending review", "Needs review"] : null,
-    ["Available", "Open for adoption"], ["Adopted", "Adopted"], S.settings && S.settings.giftDeadline ? ["late", "⏰ Gifts not in"] : null, me.isAdopt ? ["contact", "📞 Needs contact"] : null, me.isAdopt ? ["messages", "💬 Messages"] : null, ["adopters", "👥 By adopter"], ["Swing-by request", "Swing-bys"], ["Delivered", "Delivered / visited"], ["all", "All"]
+    ["Available", "Open for adoption"], ["Adopted", "Adopted"], S.settings && S.settings.giftDeadline ? ["late", "⏰ Gifts not in"] : null, me.isAdopt ? ["contact", "📞 Needs contact"] : null, me.isAdopt ? ["messages", "💬 Messages"] : null, ["adopters", "👥 By adopter"], F.some(f => f.onHold) || ui.famFilter === "hold" ? ["hold", "⏸ On hold"] : null, ["Swing-by request", "Swing-bys"], ["Delivered", "Delivered / visited"], ["all", "All"]
   ].filter(Boolean);
   const needsContact = f => f.status === "Adopted" && !isSwing(f) && !f.contacted;
-  const inFilter = (f, v) => v === "all" || (v === "adopters" ? isAdoptedFam(f) : v === "contact" ? needsContact(f) : v === "messages" ? (awaitingReply(f) || familyWrote(f)) : v === "late" ? giftsLate(f) : f.status === v);
+  const inFilter = (f, v) => v === "all" || (v === "adopters" ? isAdoptedFam(f) : v === "hold" ? f.onHold : v === "contact" ? needsContact(f) : v === "messages" ? (awaitingReply(f) || familyWrote(f)) : v === "late" ? giftsLate(f) : f.status === v);
   const q = ui.famSearch.trim().toLowerCase();
   let list = F.filter(f => inFilter(f, ui.famFilter));
   if (q) list = list.filter(f => [f.id, f.town, f.adopter, f.parent, f.team, ...f.kids.map(k => k.name)].join(" ").toLowerCase().includes(q));
@@ -1076,6 +1103,26 @@ function viewFamilies() {
     ui.famFilter === "adopters" ? adoptersView(list) :
     list.length ? h("div", { class: "stack" }, list.map(famCard)) : h("div", { class: "card empty", text: F.length ? "No families match." : "No families have signed up yet." }),
     dropoffCard());
+}
+/* ---------- hold: pause a family without losing anything ---------- */
+function holdForm(f) {
+  const reasons = ["Can't reach the family", "Checking their sign-up", "Family asked us to wait", "Possible duplicate"];
+  const input = h("input", { type: "text", name: "reason", maxlength: 300, placeholder: "Why? (just for the adoption team)" });
+  const form = h("form", { class: "card stack", "data-draft": "hold:" + f.id, style: "border:2px solid var(--gold);padding:12px", onsubmit: async e => {
+      e.preventDefault();
+      const reason = input.value.trim();
+      if (!reason) { toast("Add a quick reason so the crew knows why.", true); input.focus(); return; }
+      if (await act($("button[type=submit]", form), "fam_hold", { familyId: f.id, reason })) { ui.holdFor = null; delete ui.drafts["hold:" + f.id]; render(true); }
+    } },
+    h("b", null, "⏸ Put Family " + f.id + " on hold"),
+    h("p", { class: "small muted", style: "margin:0" }, f.status === "Available"
+      ? "They come off the Adopt page until you take them off hold. Nothing else changes, and the family isn't told."
+      : "Everything stays as it is. The crew sees a ⏸ on their card so nobody shops or delivers without checking first. The family isn't told."),
+    h("div", { class: "chips" }, reasons.map(r => h("button", { class: "chip", type: "button", onclick: () => { input.value = r; input.focus(); } }, r))),
+    input,
+    h("div", { class: "row" }, h("button", { class: "btn sm", type: "submit" }, "⏸ Put on hold"),
+      h("button", { class: "btn ghost sm", type: "button", onclick: () => { ui.holdFor = null; render(true); } }, "Cancel")));
+  return form;
 }
 /* ---------- adopters, each with all their families ---------- */
 const isAdoptedFam = f => ["Adopted", "Delivered"].includes(f.status) && !isSwing(f) && !!f.adopter;
@@ -1254,6 +1301,7 @@ function famCard(f) {
           f.flag ? h("span", { class: "badge b-red", text: "⚠️ Flagged" }) : null,
           me.isAdopt && awaitingReply(f) ? h("span", { class: "badge b-red", text: "💬 Adopter wrote" }) : null,
           me.isAdopt && familyWrote(f) ? h("span", { class: "badge b-red", text: "💬 Family wrote" }) : null,
+          f.onHold ? h("span", { class: "badge b-red", text: "⏸ On hold" }) : null,
           ["Adopted", "Delivered"].includes(f.status) && !isSwing(f) ? h("span", { class: "badge " + (f.delivery === "Adopter" ? "b-pending" : "b-role"), text: f.delivery === "Adopter" ? "🎁 Adopter delivers" : "🛷 Santa delivers" }) : null,
           me.isAdopt && f.status === "Adopted" && !isSwing(f) && !f.contacted ? h("span", { class: "badge b-pending", text: /^No email/.test(f.told) ? "📞 Doesn't know yet" : "📞 Not contacted" }) : null),
         h("div", { class: "kidline", text: kidsLine(f) + (f.town ? " · " + f.town : "") }),
@@ -1286,6 +1334,10 @@ function famBody(f) {
   const body = h("div", { class: "fam-body stack" });
 
   if (f.flag) body.append(h("div", { class: "flag", text: "⚠️ Check this one: " + f.flag }));
+  if (f.onHold) body.append(h("div", { class: "flag", style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" },
+    h("span", { class: "grow", text: "⏸ On hold since " + ago(f.holdSince) + (f.holdBy ? " (" + firstName(f.holdBy) + ")" : "") + (me.isAdopt && f.holdReason ? ": " + f.holdReason : "") +
+      (f.status === "Available" ? ". They're off the Adopt page for now." : f.status === "Adopted" ? ". Check with " + (f.holdBy ? firstName(f.holdBy) : "the adoption team") + " before shopping or delivering." : "") }),
+    me.isAdopt ? h("button", { class: "btn sm", onclick: e => act(e.currentTarget, "fam_unhold", { familyId: f.id }) }, "▶️ Take off hold") : null));
   // Adoption desk actions
   if (me.isAdopt) {
     body.append(h("div", { class: "row" },
@@ -1293,7 +1345,9 @@ function famBody(f) {
       f.hasProof ? h("button", { class: "btn ghost sm", onclick: e => viewFile(e.currentTarget, f.id, "proof") }, "🏠 View proof of address") : null,
       f.hasPhoto ? h("button", { class: "btn ghost sm", onclick: e => viewFile(e.currentTarget, f.id, "photo") }, "📷 View family photo") : null,
       h("button", { class: "btn ghost sm", onclick: e => act(e.currentTarget, "fam_take", { familyId: f.id }) }, f.handledBy === me.name ? "Hand off" : "🙋 I'll handle this family"),
-      canChat(f.handledBy) ? h("button", { class: "btn ghost sm", onclick: () => chatWith(f.handledBy, "About Family " + f.id + ": ") }, "💬 Ask " + firstName(f.handledBy)) : null));
+      canChat(f.handledBy) ? h("button", { class: "btn ghost sm", onclick: () => chatWith(f.handledBy, "About Family " + f.id + ": ") }, "💬 Ask " + firstName(f.handledBy)) : null,
+      !f.onHold && ui.holdFor !== f.id ? h("button", { class: "btn ghost sm", onclick: () => { ui.holdFor = f.id; render(true); } }, "⏸ Put this family on hold") : null));
+    if (ui.holdFor === f.id && !f.onHold) body.append(holdForm(f));
     if (f.inArea && f.inArea !== "Yes") body.append(h("div", { class: "banner", text: "⚠️ ZIP " + (f.zip || "") + " is outside " + S.serviceArea + ". Make sure a Santa team can reach them before approving." }));
   }
 
