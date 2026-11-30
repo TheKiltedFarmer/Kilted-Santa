@@ -1052,10 +1052,10 @@ function viewFamilies() {
   if (!ui.famFilter) ui.famFilter = me.isAdopt && F.some(f => f.status === "Pending review") ? "Pending review" : "all";
   const filters = [
     me.isAdopt ? ["Pending review", "Needs review"] : null,
-    ["Available", "Open for adoption"], ["Adopted", "Adopted"], S.settings && S.settings.giftDeadline ? ["late", "⏰ Gifts not in"] : null, me.isAdopt ? ["contact", "📞 Needs contact"] : null, me.isAdopt ? ["messages", "💬 Messages"] : null, ["Swing-by request", "Swing-bys"], ["Delivered", "Delivered / visited"], ["all", "All"]
+    ["Available", "Open for adoption"], ["Adopted", "Adopted"], S.settings && S.settings.giftDeadline ? ["late", "⏰ Gifts not in"] : null, me.isAdopt ? ["contact", "📞 Needs contact"] : null, me.isAdopt ? ["messages", "💬 Messages"] : null, ["adopters", "👥 By adopter"], ["Swing-by request", "Swing-bys"], ["Delivered", "Delivered / visited"], ["all", "All"]
   ].filter(Boolean);
   const needsContact = f => f.status === "Adopted" && !isSwing(f) && !f.contacted;
-  const inFilter = (f, v) => v === "all" || (v === "contact" ? needsContact(f) : v === "messages" ? (awaitingReply(f) || familyWrote(f)) : v === "late" ? giftsLate(f) : f.status === v);
+  const inFilter = (f, v) => v === "all" || (v === "adopters" ? isAdoptedFam(f) : v === "contact" ? needsContact(f) : v === "messages" ? (awaitingReply(f) || familyWrote(f)) : v === "late" ? giftsLate(f) : f.status === v);
   const q = ui.famSearch.trim().toLowerCase();
   let list = F.filter(f => inFilter(f, ui.famFilter));
   if (q) list = list.filter(f => [f.id, f.town, f.adopter, f.parent, f.team, ...f.kids.map(k => k.name)].join(" ").toLowerCase().includes(q));
@@ -1071,9 +1071,70 @@ function viewFamilies() {
     me.isAdopt ? deadlineCard() : null,
     me.isAdopt ? helpListCard() : null,
     h("div", { class: "chips" }, filters.map(([v, l]) => h("button", { class: "chip", "aria-pressed": String(ui.famFilter === v),
-      onclick: () => { ui.famFilter = v; render(); } }, l + " (" + F.filter(f => inFilter(f, v)).length + ")"))),
+      onclick: () => { ui.famFilter = v; render(); } }, l + " (" + (v === "adopters" ? adopterGroups(F).length : F.filter(f => inFilter(f, v)).length) + ")"))),
     search,
-    list.length ? h("div", { class: "stack" }, list.map(famCard)) : h("div", { class: "card empty", text: F.length ? "No families match." : "No families have signed up yet." }));
+    ui.famFilter === "adopters" ? adoptersView(list) :
+    list.length ? h("div", { class: "stack" }, list.map(famCard)) : h("div", { class: "card empty", text: F.length ? "No families match." : "No families have signed up yet." }),
+    dropoffCard());
+}
+/* ---------- adopters, each with all their families ---------- */
+const isAdoptedFam = f => ["Adopted", "Delivered"].includes(f.status) && !isSwing(f) && !!f.adopter;
+function adopterGroups(list) {
+  const map = new Map();
+  list.filter(isAdoptedFam).forEach(f => {
+    const key = String(f.adopterEmail || f.adopterPhone || f.adopter).trim().toLowerCase();
+    if (!map.has(key)) map.set(key, { name: f.adopter, email: f.adopterEmail || "", phone: f.adopterPhone || "", fams: [] });
+    map.get(key).fams.push(f);
+  });
+  return [...map.values()].sort((a, b) => (b.fams.length - a.fams.length) || a.name.localeCompare(b.name));
+}
+function adoptersView(list) {
+  const groups = adopterGroups(list);
+  if (!groups.length) return h("div", { class: "card empty", text: "No adopters yet. They'll show up here as families get adopted." });
+  const kids = g => g.fams.reduce((n, f) => n + f.kids.length, 0);
+  const multi = groups.filter(g => g.fams.length > 1).length;
+  return h("div", { class: "stack" },
+    h("p", { class: "small muted", style: "margin:0" }, plural(groups.length, "adopter", "adopters") + " · " + plural(groups.reduce((n, g) => n + g.fams.length, 0), "family", "families") +
+      (multi ? " · " + plural(multi, "adopter has", "adopters have") + " more than one family" : "")),
+    groups.map(g => h("div", { class: "card" },
+      h("div", { class: "row" },
+        h("h3", { style: "font-size:19px;margin:0", text: me.isAdopt ? g.name : firstName(g.name) }),
+        h("span", { class: "badge b-adopted", text: plural(g.fams.length, "family", "families") + " · " + plural(kids(g), "kid", "kids") }),
+        g.fams.some(awaitingReply) ? h("span", { class: "badge b-red", text: "💬 Wrote in" }) : null),
+      me.isAdopt && (g.phone || g.email) ? h("div", { class: "row", style: "margin-top:6px" },
+        h("span", { class: "small muted", text: [g.phone, g.email].filter(Boolean).join(" · ") }), telLinks(g.phone, g.email)) : null,
+      h("div", { class: "stack", style: "margin-top:8px;gap:6px" }, g.fams.map(f => h("button", { class: "qc-row", style: "border:1.5px solid var(--line);border-radius:12px", onclick: () => goFamily(f.id) },
+        h("div", { class: "grow" },
+          h("b", { text: "Family " + f.id + " · " + kidsLine(f) }),
+          h("span", { class: "prev", text: [f.delivery === "Adopter" ? "🎁 Adopter delivers" : "🛷 Santa delivers",
+            f.status === "Delivered" ? "✅ Delivered" : "Gifts: " + (f.gift || "Not started"),
+            me.isAdopt && !f.contacted ? "📞 family not contacted yet" : ""].filter(Boolean).join(" · ") })),
+        h("span", { "aria-hidden": "true" }, "›")))))));
+}
+/* ---------- drop-off spots: one list to share with adopters ---------- */
+function dropSpots() { return (S.sponsors || []).filter(x => x.dropoff && x.address); }
+const dropLive = x => x.isPublic && x.status !== "Asked";
+function dropoffText() {
+  return "🎁 Kilted Santa gift drop-off spots\n\n" +
+    dropSpots().filter(dropLive).map(x => "• " + x.name + ": " + x.address + (x.note ? "\n   " + x.note : "")).join("\n") +
+    "\n\nPlease put your family number (like KS-012) on every gift. Thank you for being someone's Christmas! 🎄" +
+    "\n\nThe list stays up to date here: " + new URL("#dropoff", S.publicUrl || location.href).href;
+}
+function dropoffCard() {
+  const all = dropSpots(), live = all.filter(dropLive);
+  const link = new URL("#dropoff", S.publicUrl || location.href).href;
+  return h("div", { class: "card", id: "dropoffs" },
+    h("div", { class: "row" }, h("h3", { style: "font-size:19px;margin:0" }, "📍 Gift drop-off spots"),
+      h("span", { class: "small muted", text: live.length ? plural(live.length, "spot", "spots") + " adopters can see" : "none listed yet" })),
+    all.length ? h("div", { class: "stack", style: "margin-top:8px;gap:6px" }, all.map(x => h("div", { class: "small" },
+      h("b", { text: x.name }), " · " + x.address,
+      x.note ? h("div", { class: "muted", text: x.note }) : null,
+      dropLive(x) ? null : h("div", { style: "color:var(--red);font-weight:700", text: x.status === "Asked" ? "Not shown to adopters yet: still marked “Asked” on the Thank-yous tab." : "Not shown to adopters yet: “OK to list publicly” isn't checked on the Thank-yous tab." }))))
+      : h("p", { class: "small", style: "margin:8px 0 0" }, "Add each business that takes gifts on the 💚 Thank-yous tab and check “Drop-off spot”. Put their hours in the thank-you note so adopters see them."),
+    live.length ? h("div", { class: "row", style: "margin-top:10px" },
+      h("button", { class: "btn sm", onclick: () => copyText(dropoffText()) }, "📋 Copy the list for adopters"),
+      h("button", { class: "btn ghost sm", onclick: () => copyText(link) }, "🔗 Copy the link"),
+      h("span", { class: "tiny muted", text: "Adopters also see these on their own page." })) : null);
 }
 /* ---------- quick review: one pending family at a time, oldest first ---------- */
 function reviewView() {
@@ -2370,6 +2431,7 @@ function viewThanks() {
       h("div", { style: "margin-top:6px" }, pub + " showing on the ", h("a", { href: (S.publicUrl || "./") + "#thanks", target: "_blank", rel: "noopener" }, "public thank-you wall"),
         ". Only the ones who said it's OK, and never contacts, notes or amounts.")),
     ui.sponsorEdit === "new" ? sponsorForm(null) : h("div", null, h("button", { class: "btn", onclick: () => { ui.sponsorEdit = "new"; render(true); } }, "＋ Add a business or sponsor")),
+    dropoffCard(),
     h("div", { class: "chips" }, filters.map(([v, l]) => h("button", { class: "chip", "aria-pressed": String(f === v), onclick: () => { ui.spFilter = v; render(true); } }, l + " (" + all.filter(test[v]).length + ")"))),
     list.length ? h("div", { class: "stack" }, list.map(sponsorCard))
       : h("div", { class: "card empty", text: all.length ? "Nothing here right now." : "No one on the board yet. When a business or sponsor helps, add them here so we never forget to say thank you. 💚" }));

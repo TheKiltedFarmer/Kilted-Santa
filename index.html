@@ -1572,7 +1572,13 @@ async function loadThanks() {
     const card = (x, cls) => {
       const c = el("div", "ty" + (cls && cls !== "drop" ? " " + cls : ""));
       c.append(el("b", null, x.name));
-      if (cls === "drop") { c.append(el("div", "gave", "📍 " + x.address)); return c; }
+      if (cls === "drop") {
+        c.append(el("div", "gave", "📍 " + x.address));
+        if (x.note) c.append(el("div", "note", x.note));
+        const a = el("a", null, "Directions →"); a.href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(x.name + ", " + x.address);
+        a.target = "_blank"; a.rel = "noopener"; const d = el("div"); d.style.marginTop = "6px"; d.append(a); c.append(d);
+        return c;
+      }
       if (x.gave) c.append(el("div", "gave", "🎁 " + x.gave));
       if (x.note) c.append(el("div", "note", "“" + x.note + "”"));
       if (/^https?:\/\//i.test(x.website || "")) { const a = el("a", null, "Visit them →"); a.href = x.website; a.target = "_blank"; a.rel = "noopener"; const d = el("div"); d.style.marginTop = "6px"; d.append(a); c.append(d); }
@@ -1584,10 +1590,12 @@ async function loadThanks() {
       box.append(el("h3", null, title), g);
     };
     section("thanks-drop", "📍 Drop off gifts here", list.filter(x => x.dropoff && x.address), "drop");
+    if ($("#thanks-drop").childNodes.length) $("#thanks-drop").append(el("p", "hint", "Please put your family number (like KS-012) on every gift."));
     section("thanks-sponsors", "🌟 Our sponsors", list.filter(x => /corporate/i.test(x.kind)), "sponsor");
     section("thanks-local", "🏪 Local businesses & friends", list.filter(x => !/corporate/i.test(x.kind)));
     $("#thanks").hidden = false;
     if (startHash === "thanks") setTimeout(() => $("#thanks").scrollIntoView({ block: "start" }), 50);
+    if (startHash === "dropoff") setTimeout(() => ($("#thanks-drop").childNodes.length ? $("#thanks-drop") : $("#thanks")).scrollIntoView({ block: "start" }), 50);
   } catch (e) { /* the wall is a nice extra; the page works without it */ }
 }
 loadThanks();
