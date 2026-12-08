@@ -598,7 +598,7 @@ function viewHome() {
     "ELF": "You're an ELF: grab a task, move gifts along, and team up with the crew."
   }[me.role];
   const stats = h("div", { class: "stats" },
-    stat(F.filter(f => !isSwing(f)).length, "families signed up", () => go("families", { famFilter: "all" })),
+    stat(F.concat(S.ownCounts || []).filter(f => !isSwing(f)).length, "families signed up", () => go("families", { famFilter: "all" })),
     stat(by("Swing-by request"), "swing-by requests 🎅", () => go("routes")),
     me.isAdopt ? stat(by("Pending review"), "need review", () => go("families", { review: by("Pending review") > 0, famFilter: "Pending review" }), by("Pending review") > 0) : null,
     stat(F.filter(f => f.status === "Available" && !f.onHold).length, "waiting for an adopter", () => go("families", { famFilter: "Available" })),
@@ -710,6 +710,12 @@ function needsAttention() {
     [pend.some(f => olderThan(f.submitted, 3)) ? "Some have waited 3+ days" : "", flagged ? flagged + " flagged or outside the area" : ""].filter(Boolean).join(" · ") || "Check their proof and approve them",
     "⚡ Review", () => go("families", { review: true, famFilter: "Pending review" }));
   const adopted = F.filter(f => f.status === "Adopted");
+  const twins = F.filter(f => adopterIsFamily(f));
+  if (me.isAdopt) add(twins.length, "⚠️", plural(twins.length, "adoption was", "adoptions were") + " made by someone who also signed up for help",
+    twins.map(f => f.id + " ← " + adopterIsFamily(f).id).join(" · ") + " · take a look, and release it if it isn't real", "See them", () => goFamily(twins[0].id));
+  const moving = F.filter(f => f.changeReq);
+  if (me.isAdopt) add(moving.length, "📍", plural(moving.length, "family wants", "families want") + " to change their phone or address",
+    idList(moving) + " · nothing changes until an Adoption ELF OKs it", "See them", () => goFamily(moving[0].id));
   const held = F.filter(f => f.onHold);
   if (me.isAdopt) add(held.length, "⏸", plural(held.length, "family is", "families are") + " on hold",
     idList(held) + " · take them off hold once it's sorted, so they don't get forgotten", "See them", () => go("families", { famFilter: "hold" }));
@@ -780,7 +786,7 @@ async function resendAll(btn) {
 }
 // People, not just families: for posts and for the crew to see the real reach.
 function people() {
-  const fams = S.families.filter(f => !isSwing(f));
+  const fams = S.families.concat(S.ownCounts || []).filter(f => !isSwing(f));
   const adopted = fams.filter(f => ["Adopted", "Delivered"].includes(f.status));
   const waiting = fams.filter(f => f.status === "Available" && !f.onHold);
   const kids = l => l.reduce((n, f) => n + f.kids.length, 0), adults = l => l.reduce((n, f) => n + (f.adultsN || 0), 0);
@@ -1107,6 +1113,7 @@ function viewFamilies() {
     me.isAdopt && F.some(f => f.status === "Pending review") ? h("button", { class: "btn gold", style: "align-self:flex-start", onclick: () => { ui.review = true; ui.reviewSkip = null; render(true); window.scrollTo({ top: 0 }); } },
       "⚡ Quick review: " + plural(F.filter(f => f.status === "Pending review").length, "family", "families") + " waiting") : null,
     me.isLead && F.some(f => f.status === "Adopted") ? h("div", null, h("button", { class: "btn ghost sm", onclick: broadcastDialog }, "📣 Email all adopters")) : null,
+    (S.ownCounts || []).length ? h("p", { class: "small muted", style: "margin:0" }, "💚 Your own family's sign-up is kept off your list so another ELF can take care of it. You can still check on it from the sign-up page under 📝 My sign-up.") : null,
     me.isAdopt ? deadlineCard() : null,
     me.isAdopt ? helpListCard() : null,
     h("div", { class: "chips" }, filters.map(([v, l]) => h("button", { class: "chip", "aria-pressed": String(ui.famFilter === v),
@@ -1115,6 +1122,52 @@ function viewFamilies() {
     ui.famFilter === "adopters" ? adoptersView(list) :
     list.length ? h("div", { class: "stack" }, list.map(famCard)) : h("div", { class: "card empty", text: F.length ? "No families match." : "No families have signed up yet." }),
     dropoffCard());
+}
+/* ---------- release an adoption that isn't going to happen ---------- */
+// An adopter whose phone or email matches a family who signed up for help.
+function adopterIsFamily(f) {
+  if (!me.isAdopt || !["Adopted", "Delivered"].includes(f.status)) return null;
+  const em = String(f.adopterEmail || "").trim().toLowerCase(), ph = String(f.adopterPhone || "").replace(/\D/g, "").slice(-10);
+  return S.families.find(o => o.id !== f.id && !isSwing(o) &&
+    ((em && String(o.email || "").trim().toLowerCase() === em) || (ph.length >= 7 && String(o.phone || "").replace(/\D/g, "").slice(-10) === ph))) || null;
+}
+function releaseForm(f) {
+  const input = h("input", { type: "text", maxlength: 300, placeholder: "Why? (optional, private to the adoption team)" });
+  return h("div", { class: "card stack", style: "border:2px solid var(--gold);padding:12px;margin-top:8px" },
+    h("b", null, "↩️ Put Family " + f.id + " back on the Adopt page?"),
+    h("ul", { class: "small", style: "margin:0;padding-left:18px" },
+      h("li", null, (f.adopter || "The adopter") + " is taken off this family and can't open their wish-list page anymore."),
+      h("li", null, "Nobody gets an email: not the adopter, not the family."),
+      h("li", null, "Who it was, and your reason, are saved in this family's private notes. Adopters and families never see those.")),
+    input,
+    h("div", { class: "row" },
+      h("button", { class: "btn sm", onclick: async e => { if (await act(e.currentTarget, "fam_release", { familyId: f.id, reason: input.value.trim() })) { ui.releaseFor = null; render(true); } } }, "↩️ Release"),
+      h("button", { class: "btn ghost sm", onclick: () => { ui.releaseFor = null; render(true); } }, "Cancel")));
+}
+/* ---------- a family asked for a new phone or address ---------- */
+const changeWhat = q => [q.phone ? "phone" : "", q.address ? "address" : ""].filter(Boolean).join(" + ");
+function changeBox(f) {
+  const q = f.changeReq, adopted = ["Adopted", "Delivered"].includes(f.status);
+  const line = (label, oldV, newV) => h("div", { class: "small" }, h("b", null, label + ": "),
+    h("span", { style: "text-decoration:line-through;opacity:.7", text: oldV || "(none)" }), " → ", h("b", { text: newV }));
+  const box = h("div", { class: "card stack", style: "border:2px solid var(--gold);padding:12px" },
+    h("b", null, "📍 The family asked to change their " + changeWhat(q).replace(" + ", " and ") + (q.when ? " · " + ago(q.when) : "")),
+    h("p", { class: "small muted", style: "margin:0" }, "Nothing has changed yet. Their old info stays in place until you OK this."),
+    q.phone ? line("Phone", f.phone, q.phone) : null,
+    q.address ? line("Address", [f.address, q.oldTown, f.zip].filter(Boolean).join(", "), [q.address, q.town, q.zip].join(", ")) : null,
+    q.address && !q.inArea ? h("div", { class: "banner", text: "⚠️ ZIP " + q.zip + " is outside " + S.serviceArea + ". Make sure a Santa can still reach them." }) : null,
+    adopted ? h("div", { class: "banner", text: "🎁 They're already adopted. Call or text them on the number we had before to make sure it's really them, especially if the gifts would go somewhere new." }) : null);
+  if (ui.changeNoFor === f.id) {
+    const input = h("textarea", { rows: 2, maxlength: 600, placeholder: "Message to the family (optional). They'll see this on their sign-up page." });
+    box.append(input, h("div", { class: "row" },
+      h("button", { class: "btn sm", onclick: async e => { if (await act(e.currentTarget, "fam_change_no", { familyId: f.id, note: input.value.trim() })) { ui.changeNoFor = null; render(true); } } }, "Keep the old info"),
+      h("button", { class: "btn ghost sm", onclick: () => { ui.changeNoFor = null; render(true); } }, "Back")));
+  } else {
+    box.append(h("div", { class: "row" },
+      h("button", { class: "btn sm", onclick: e => act(e.currentTarget, "fam_change_ok", { familyId: f.id }) }, "✅ OK, update it"),
+      h("button", { class: "btn ghost sm", onclick: () => { ui.changeNoFor = f.id; render(true); } }, "✖ Don't change it")));
+  }
+  return box;
 }
 /* ---------- hold: pause a family without losing anything ---------- */
 function holdForm(f) {
@@ -1373,6 +1426,8 @@ function famCard(f) {
           me.isAdopt && awaitingReply(f) ? h("span", { class: "badge b-red", text: "💬 Adopter wrote" }) : null,
           me.isAdopt && familyWrote(f) ? h("span", { class: "badge b-red", text: "💬 Family wrote" }) : null,
           f.onHold ? h("span", { class: "badge b-red", text: "⏸ On hold" }) : null,
+          me.isAdopt && f.changeReq ? h("span", { class: "badge b-red", text: "📍 Wants a new " + changeWhat(f.changeReq) }) : null,
+          adopterIsFamily(f) ? h("span", { class: "badge b-red", text: "⚠️ Adopter is also a family" }) : null,
           ["Adopted", "Delivered"].includes(f.status) && !isSwing(f) ? h("span", { class: "badge " + (f.delivery === "Adopter" ? "b-pending" : "b-role"), text: f.delivery === "Adopter" ? "🎁 Adopter delivers" : "🛷 Santa delivers" }) : null,
           me.isAdopt && f.status === "Adopted" && !isSwing(f) && !f.contacted ? h("span", { class: "badge b-pending", text: /^No email/.test(f.told) ? "📞 Doesn't know yet" : "📞 Not contacted" }) : null),
         h("div", { class: "kidline", text: kidsLine(f) + (f.town ? " · " + f.town : "") }),
@@ -1409,6 +1464,7 @@ function famBody(f) {
     h("span", { class: "grow", text: "⏸ On hold since " + ago(f.holdSince) + (f.holdBy ? " (" + firstName(f.holdBy) + ")" : "") + (me.isAdopt && f.holdReason ? ": " + f.holdReason : "") +
       (f.status === "Available" ? ". They're off the Adopt page for now." : f.status === "Adopted" ? ". Check with " + (f.holdBy ? firstName(f.holdBy) : "the adoption team") + " before shopping or delivering." : "") }),
     me.isAdopt ? h("button", { class: "btn sm", onclick: e => act(e.currentTarget, "fam_unhold", { familyId: f.id }) }, "▶️ Take off hold") : null));
+  if (me.isAdopt && f.changeReq) body.append(changeBox(f));
   // Adoption desk actions
   if (me.isAdopt) {
     body.append(h("div", { class: "row" },
@@ -1482,12 +1538,15 @@ function famBody(f) {
         h("div", { class: "row", style: "margin-top:8px" }, h("span", { class: "small muted", text: "Adopter:" }), telLinks(f.adopterPhone, f.adopterEmail),
           f.adopterEmail ? h("button", { class: "btn ghost sm", onclick: e => act(e.currentTarget, "fam_sendlist", { familyId: f.id }) }, "✉️ Email wish list to adopter")
             : h("button", { class: "btn ghost sm", onclick: () => copyText("Here's Family " + f.id + "'s wish list anytime: " + S.publicUrl + "#mylist (enter " + f.id + " and the phone number you adopted with)") }, "📋 Copy wish-list link to text"),
-          h("button", { class: "btn ghost sm", onclick: e => { if (confirmInline(e.currentTarget, "Release?")) act(e.currentTarget, "fam_release", { familyId: f.id }); } }, "Release back to Adopt page")),
+          ui.releaseFor !== f.id ? h("button", { class: "btn ghost sm", onclick: () => { ui.releaseFor = f.id; render(true); } }, "↩️ Release back to the Adopt page") : null),
+        ui.releaseFor === f.id ? releaseForm(f) : null,
         h("div", { class: "row", style: "margin-top:8px" },
           h("span", { class: "small", style: "font-weight:700", text: "Who delivers the gifts?" }),
           ["Kilted Santa", "Adopter"].map(w => h("button", { class: "chip", "aria-pressed": String(f.delivery === w),
             onclick: e => { if (f.delivery !== w) act(e.currentTarget, "fam_delivery", { familyId: f.id, who: w }); } }, w === "Adopter" ? "🎁 The adopter" : "🛷 Kilted Santas"))),
         adopterThread(f)));
+      const twin = adopterIsFamily(f);
+      if (twin) body.insertBefore(h("div", { class: "flag", text: "⚠️ This adopter is also signed up for help as Family " + twin.id + " (" + twin.status + (twin.onHold ? ", on hold" : "") + "). Worth a closer look. If the adoption isn't real, use ↩️ Release below." }), body.firstChild);
     } else if (f.status === "Available") {
       const form = h("form", { class: "block stack", "data-draft": "adopter:" + f.id, onsubmit: async e => {
           e.preventDefault(); const fd = new FormData(form);

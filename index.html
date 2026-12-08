@@ -1370,6 +1370,11 @@ function meDraw(res, savedMsg) {
     ["Text", "Phone call", "Email"].forEach(o => { const op = el("option", null, o); if (o === res.contactPref) op.selected = true; sel.append(op); }); pref.append(sel); g.append(pref);
     form.append(g);
     form.append(el("p", "hint", "Address on file: " + [res.addressHint, res.town, res.zip].filter(Boolean).join(" · ") + ". (We only show part of it, to keep it private.)"));
+    const pc = res.pendingChange;
+    if (pc && (pc.phone || pc.address)) form.append(el("p", "me-lock", "⏳ Waiting for an ELF to OK your new " +
+      [pc.phone ? "phone number (ending " + pc.phone + ")" : "", pc.address ? "address (" + pc.address + ")" : ""].filter(Boolean).join(" and ") +
+      ". Until then we'll keep using the one we have. Need to fix it? Just send it again, or send us a message below."));
+    else form.append(el("p", "hint", "To keep everyone safe, a new phone number or address is checked by an ELF before we change it."));
     const mv = el("details"); mv.append(el("summary", null, "🏠 We moved / my address is wrong"));
     const g2 = el("div", "grid"); g2.style.marginTop = "8px";
     g2.append(meField("New street address", "address", "", { full: true }), meField("City / Town", "town", ""), meField("ZIP", "zipNew", "", { inputmode: "numeric" }));
