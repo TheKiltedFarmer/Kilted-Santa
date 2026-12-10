@@ -184,6 +184,7 @@
   .kid:first-child { border-top: 0; }
   .block { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
   .block.private { background: var(--red-soft); border-color: #f3c9cb; }
+  .idtag { margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: #fdecec; color: #b3261e; font-weight: 800; letter-spacing: .02em; text-transform: none; font-size: 12px; white-space: nowrap; vertical-align: 1px; }
   .block h4 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-soft); }
   .block.private h4 { color: var(--red); }
   .steps { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -1460,7 +1461,7 @@ function famCard(f) {
           f.handledBy ? h("span", { class: "muted", text: " · 🙋 " + firstName(f.handledBy) + " is on it" }) : null) : null,
         f.last ? h("div", { class: "lastline", text: "Last: " + (f.last.who && f.last.who !== "Sign-up page" ? firstName(f.last.who) + " " : "") + f.last.what.replace(/\s+/g, " ").slice(0, 90) + (f.last.when ? " · " + ago(f.last.when) : "") }) : null),
       h("span", { "aria-hidden": "true", style: "font-size:20px", text: isOpen ? "▴" : "▾" })),
-    isOpen ? famBody(f) : null);
+    isOpen ? tagSections(famBody(f), f) : null);
 }
 // One plain sentence: what this family needs next, so anyone can pick it up.
 function nextStep(f) {
@@ -1479,6 +1480,11 @@ function nextStep(f) {
     case "Delivered": return "all done ✓";
     default: return null;
   }
+}
+// Put the family number on every section of an open card, so it's always in sight while scrolling.
+function tagSections(body, f) {
+  body.querySelectorAll("h4").forEach(t => t.append(h("span", { class: "idtag", text: f.id })));
+  return body;
 }
 function famBody(f) {
   if (isSwing(f)) return swingBody(f);
@@ -1559,8 +1565,8 @@ function famBody(f) {
             ? h("button", { class: "btn ghost sm", onclick: e => act(e.currentTarget, "fam_contacted", { familyId: f.id, undo: true }) }, "Undo contacted")
             : h("button", { class: "btn sm", onclick: e => act(e.currentTarget, "fam_contacted", { familyId: f.id }) }, "☑️ Mark family contacted"),
           !f.told || /^No email/.test(f.told) && f.email ? h("button", { class: "btn ghost sm", onclick: e => act(e.currentTarget, "fam_tell", { familyId: f.id }) }, "✉️ Email the family the good news") : null),
-        h("div", { class: "row", style: "margin-top:8px" }, h("span", { class: "small muted", text: "Family:" }), telLinks(f.phone, f.email)),
-        h("div", { class: "row", style: "margin-top:8px" }, h("span", { class: "small muted", text: "Adopter:" }), telLinks(f.adopterPhone, f.adopterEmail),
+        h("div", { class: "row", style: "margin-top:8px" }, h("span", { class: "small muted" }, "Family ", h("b", { class: "idtag", style: "margin:0", text: f.id }), ":"), telLinks(f.phone, f.email)),
+        h("div", { class: "row", style: "margin-top:8px" }, h("span", { class: "small muted" }, "Adopter of ", h("b", { class: "idtag", style: "margin:0", text: f.id }), ":"), telLinks(f.adopterPhone, f.adopterEmail),
           f.adopterEmail ? h("button", { class: "btn ghost sm", onclick: e => act(e.currentTarget, "fam_sendlist", { familyId: f.id }) }, "✉️ Email wish list to adopter")
             : h("button", { class: "btn ghost sm", onclick: () => copyText("Here's Family " + f.id + "'s wish list anytime: " + S.publicUrl + "#mylist (enter " + f.id + " and the phone number you adopted with)") }, "📋 Copy wish-list link to text"),
           ui.releaseFor !== f.id ? h("button", { class: "btn ghost sm", onclick: () => { ui.releaseFor = f.id; render(true); } }, "↩️ Release back to the Adopt page") : null),
