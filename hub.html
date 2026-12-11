@@ -732,7 +732,7 @@ function needsAttention() {
   add(pend.length, "🔍", plural(pend.length, "family is", "families are") + " waiting for review",
     [pend.some(f => olderThan(f.submitted, 3)) ? "Some have waited 3+ days" : "", flagged ? flagged + " flagged or outside the area" : ""].filter(Boolean).join(" · ") || "Check their proof and approve them",
     "⚡ Review", () => go("families", { review: true, famFilter: "Pending review" }));
-  const adopted = F.filter(f => f.status === "Adopted");
+  const adopted = F.filter(f => f.status === "Adopted" && !f.handedOff);
   const twins = F.filter(f => adopterIsFamily(f));
   if (me.isAdopt) add(twins.length, "⚠️", plural(twins.length, "adoption was", "adoptions were") + " made by someone who also signed up for help",
     twins.map(f => f.id + " ← " + adopterIsFamily(f).id).join(" · ") + " · take a look, and release it if it isn't real", "See them", () => goFamily(twins[0].id));
@@ -844,9 +844,9 @@ function waysToHelp() {
   if (me.isLead && randomLeft) items.push(["🎲", randomLeft + " famil" + (randomLeft === 1 ? "y isn't" : "ies aren't") + " adopted yet", "Share their stories, or plan them as random deliveries", "Routes", () => go("routes")]);
   if (me.isAdopt) F.filter(f => f.status === "Swing-by request" && !f.team).slice(0, 2).forEach(f =>
     items.push(["🎅", "Plan swing-by " + f.id, kidsLine(f) + (f.town ? " · " + f.town : ""), "Plan", () => go("routes")]));
-  if (me.isAdopt) F.filter(f => f.status === "Adopted" && !f.team).slice(0, 3).forEach(f =>
+  if (me.isAdopt) F.filter(f => f.status === "Adopted" && !f.team && f.delivery !== "Adopter").slice(0, 3).forEach(f =>
     items.push(["🛷", "Put Family " + f.id + " on a Christmas Eve route", f.town, "Plan", () => go("routes")]));
-  if (me.isAdopt) F.filter(f => f.status === "Adopted" && f.gift === "Not started" && !f.handledBy).slice(0, 3).forEach(f =>
+  if (me.isAdopt) F.filter(f => f.status === "Adopted" && f.gift === "Not started" && !f.handledBy && !f.handedOff).slice(0, 3).forEach(f =>
     items.push(["📞", "Check in with Family " + f.id + "'s adopter", f.adopter, "Open", () => goFamily(f.id)]));
   if (me.isLead) S.crew.filter(c => c.access === "Pending").slice(0, 3).forEach(c =>
     items.push(["🧝", "Welcome " + c.name + " to the crew", c.wants, "Approve", () => approveDialog(c)]));
@@ -1454,7 +1454,7 @@ function famCard(f) {
           f.onHold ? h("span", { class: "badge b-red", text: "⏸ On hold" }) : null,
           me.isAdopt && f.changeReq ? h("span", { class: "badge b-red", text: "📍 Wants a new " + changeWhat(f.changeReq) }) : null,
           adopterIsFamily(f) ? h("span", { class: "badge b-red", text: "⚠️ Adopter is also a family" }) : null,
-          ["Adopted", "Delivered"].includes(f.status) && !isSwing(f) ? h("span", { class: "badge " + (f.delivery === "Adopter" ? "b-pending" : "b-role"), text: f.delivery === "Adopter" ? "🎁 Adopter delivers" : "🛷 Santa delivers" }) : null,
+          ["Adopted", "Delivered"].includes(f.status) && !isSwing(f) ? h("span", { class: "badge " + (f.handedOff ? "b-adopted" : f.delivery === "Adopter" ? "b-pending" : "b-role"), text: f.handedOff && f.status === "Adopted" ? "🤝 Handed off" : f.delivery === "Adopter" ? "🎁 Adopter delivers" : "🛷 Santa delivers" }) : null,
           me.isAdopt && f.status === "Adopted" && !isSwing(f) && !f.contacted ? h("span", { class: "badge b-pending", text: /^No email/.test(f.told) ? "📞 Doesn't know yet" : "📞 Not contacted" }) : null),
         h("div", { class: "kidline", text: kidsLine(f) + (f.town ? " · " + f.town : "") }),
         nextStep(f) ? h("div", { class: "nextline" }, h("b", { text: "👉 Next: " }), nextStep(f),
@@ -1470,6 +1470,7 @@ function nextStep(f) {
     case "Pending review": return me.isAdopt ? "check their proof of address and approve them" : "an Adoption ELF checks their sign-up";
     case "Available": return "find them an adopter (share their story from the Stories tab)";
     case "Adopted":
+      if (f.handedOff) return "handed off 🤝 the adopter and family have each other's info, and the adopter delivers. Nothing left for the crew.";
       if (me.isAdopt && !f.told) return "let the family know they were adopted";
       if (me.isAdopt && !f.contacted) return "call or text the family about delivery";
       if (f.delivery === "Adopter") return f.gift === "Wrapped" ? "the adopter has gifts wrapped and will deliver them 🎁" : "the adopter delivers the gifts themselves; they'll confirm on their page 🎁";
@@ -1575,6 +1576,13 @@ function famBody(f) {
           h("span", { class: "small", style: "font-weight:700", text: "Who delivers the gifts?" }),
           ["Kilted Santa", "Adopter"].map(w => h("button", { class: "chip", "aria-pressed": String(f.delivery === w),
             onclick: e => { if (f.delivery !== w) act(e.currentTarget, "fam_delivery", { familyId: f.id, who: w }); } }, w === "Adopter" ? "🎁 The adopter" : "🛷 Kilted Santas"))),
+        f.status !== "Adopted" ? null : f.handedOff
+          ? h("div", { class: "row", style: "margin-top:8px;align-items:center" },
+              h("span", { class: "badge b-adopted", text: "🤝 Handed off to the adopter · " + f.handedOff }),
+              h("button", { class: "btn ghost sm", onclick: e => act(e.currentTarget, "fam_handoff", { familyId: f.id, undo: true }) }, "Undo"))
+          : h("div", { class: "stack", style: "margin-top:8px;gap:4px" },
+              h("button", { class: "btn sm", style: "align-self:flex-start", onclick: e => act(e.currentTarget, "fam_handoff", { familyId: f.id }) }, "🤝 Info swapped, adopter delivers: we're done"),
+              h("span", { class: "small muted", text: "Tap once the adopter and family have each other's info and the adopter is bringing the gifts. It takes them off the routes and the crew's to-do lists." })),
         adopterThread(f)));
       const twin = adopterIsFamily(f);
       if (twin) body.insertBefore(h("div", { class: "flag", text: "⚠️ This adopter is also signed up for help as Family " + twin.id + " (" + twin.status + (twin.onHold ? ", on hold" : "") + "). Worth a closer look. If the adoption isn't real, use ↩️ Release below." }), body.firstChild);
