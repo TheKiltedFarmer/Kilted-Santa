@@ -631,6 +631,7 @@ function viewHome() {
     stat(people().kidsWaiting, "🎁 children still waiting", () => go("families", { famFilter: "Available" })),
     stat(wrapped, "wrapped & ready", () => go("families", { famFilter: "Adopted" })),
     stat(by("Delivered"), "delivered 🎅", () => go("families", { famFilter: "Delivered" })),
+    stat(F.filter(f => f.status === "Adopted" && f.handedOff).length, "🤝 handed off to adopters", () => go("families", { famFilter: "handoff" })),
     stat(S.tasks.filter(t => t.status === "Open").length, "open tasks", () => go("tasks", { taskFilter: "open" })),
     stat(S.crew.filter(c => c.access === "Approved").length, "ELVES on the crew", () => go("crew"))
   );
@@ -1120,10 +1121,14 @@ function viewFamilies() {
   if (!ui.famFilter) ui.famFilter = me.isAdopt && F.some(f => f.status === "Pending review") ? "Pending review" : "all";
   const filters = [
     me.isAdopt ? ["Pending review", "Needs review"] : null,
-    ["Available", "Open for adoption"], ["Adopted", "Adopted"], S.settings && S.settings.giftDeadline ? ["late", "⏰ Gifts not in"] : null, me.isAdopt ? ["contact", "📞 Needs contact"] : null, me.isAdopt ? ["messages", "💬 Messages"] : null, ["adopters", "👥 By adopter"], F.some(f => f.onHold) || ui.famFilter === "hold" ? ["hold", "⏸ On hold"] : null, ["Swing-by request", "Swing-bys"], ["Delivered", "Delivered / visited"], ["all", "All"]
+    ["Available", "Open for adoption"], ["Adopted", "Adopted"], F.some(f => f.handedOff && f.status === "Adopted") || ui.famFilter === "handoff" ? ["handoff", "🤝 Handed off"] : null, S.settings && S.settings.giftDeadline ? ["late", "⏰ Gifts not in"] : null, me.isAdopt ? ["contact", "📞 Needs contact"] : null, me.isAdopt ? ["messages", "💬 Messages"] : null, ["adopters", "👥 By adopter"], F.some(f => f.onHold) || ui.famFilter === "hold" ? ["hold", "⏸ On hold"] : null, ["Swing-by request", "Swing-bys"], ["Delivered", "Delivered / visited"], ["all", "All"]
   ].filter(Boolean);
   const needsContact = f => f.status === "Adopted" && !isSwing(f) && !f.contacted;
-  const inFilter = (f, v) => v === "all" || (v === "adopters" ? isAdoptedFam(f) : v === "hold" ? f.onHold : v === "contact" ? needsContact(f) : v === "messages" ? (awaitingReply(f) || familyWrote(f)) : v === "late" ? giftsLate(f) : f.status === v);
+  // Handed-off families have their own list, so the Adopted list is only the ones the crew still works on.
+  const handedOff = f => f.status === "Adopted" && !!f.handedOff;
+  const inFilter = (f, v) => v === "all" || (v === "adopters" ? isAdoptedFam(f) : v === "hold" ? f.onHold : v === "handoff" ? handedOff(f) :
+    v === "contact" ? needsContact(f) && !handedOff(f) : v === "messages" ? (awaitingReply(f) || familyWrote(f)) : v === "late" ? giftsLate(f) && !handedOff(f) :
+    v === "Adopted" ? f.status === "Adopted" && !handedOff(f) : f.status === v);
   const q = ui.famSearch.trim();
   // Searching looks through every family, whatever filter is picked.
   let list = q ? F.filter(f => famMatch(f, q)) : F.filter(f => inFilter(f, ui.famFilter));
