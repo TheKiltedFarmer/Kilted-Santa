@@ -232,6 +232,10 @@
   .me-steps li.now { background: #24682f; color: #fff; }
   .me-status h3 { margin: 0 0 4px; }
   .me-saved { color: #24682f; font-weight: 700; margin-top: 8px; }
+  .xmas-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; margin-top: 10px; }
+  .xmas-pics figure { margin: 0; }
+  .xmas-pics img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; display: block; background: #f1efe8; }
+  .xmas-pics figcaption { font-size: 13px; margin-top: 4px; }
   .me-lock { background: #fff6dc; border-radius: 10px; padding: 8px 12px; margin: 8px 0; }
   .thanks-wall { margin-top: 28px; }
   .thanks-wall h2 { text-align: center; margin: 0 0 4px; }
@@ -1128,6 +1132,27 @@ function wishListNode(f, extraLines) {
   return box;
 }
 // "How your gifts get there," and one-tap progress updates so the crew doesn't have to chase anyone.
+// Christmas photos the family chose to send their adopter. Loaded one at a time from the private folder.
+function adopterPhotos(familyId, contact, photos) {
+  const card = el("div", "card");
+  card.append(el("h3", null, "📸 A Christmas photo from your family!"));
+  card.append(el("p", "hint", "Your family wanted you to see this. It's just for you, so please don't post it or share it."));
+  const grid = el("div", "xmas-pics");
+  photos.forEach(p => {
+    const fig = document.createElement("figure"); const img = document.createElement("img"); img.alt = "Christmas photo from Family " + familyId;
+    fig.append(img);
+    if (p.note) fig.append(el("figcaption", null, "“" + p.note + "”"));
+    grid.append(fig);
+    send({ type: "adopter_photo", familyId, contact, photoId: p.id }).then(r => {
+      if (!r || !r.ok) { fig.replaceChildren(el("p", "hint", "This photo didn't load.")); return; }
+      const bin = atob(r.data); const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      img.src = URL.createObjectURL(new Blob([bytes], { type: r.type }));
+    }).catch(() => fig.replaceChildren(el("p", "hint", "This photo didn't load.")));
+  });
+  card.append(grid);
+  return card;
+}
 function deliveryBox(familyId, contact, res) {
   const box = el("div", "card crew-msgs");
   const selfDeliver = res.delivery === "Adopter";
@@ -1247,7 +1272,7 @@ $("#f-mylist").addEventListener("submit", async e => {
     }
     if (!res || !res.ok) return showErr(f, (res && res.error) || "Something went wrong. Please try again.");
     f.hidden = true;
-    $("#mylist-result").replaceChildren(deliveryBox(familyId, contact, res), wishListNode(res.family, []), crewMessages(familyId, contact, res.thread || []));
+    $("#mylist-result").replaceChildren(...[(res.photos || []).length ? adopterPhotos(familyId, contact, res.photos) : null, deliveryBox(familyId, contact, res), wishListNode(res.family, []), crewMessages(familyId, contact, res.thread || [])].filter(Boolean));
   } catch (err) { showErr(f, "We couldn't reach the sign-up sheet. Check your connection and try again."); }
   finally { btn.disabled = false; btn.textContent = "Show the wish list"; }
 });
@@ -1426,7 +1451,9 @@ function meDraw(res, savedMsg) {
       });
     }, () => proof ? { proof } : "Add a picture or PDF first.", "Send it"));
   }
-  // 5. Messages
+  // 5. Christmas photos (once they're adopted)
+  if (res.canSharePhotos) parts.push(mePhotos(res));
+  // 6. Messages
   parts.push(meMessages(res));
   const done = el("p"); done.style.cssText = "text-align:center;margin:14px 0 0";
   const db = el("button", "btn ghost small", "✓ Done"); db.type = "button";
@@ -1435,6 +1462,68 @@ function meDraw(res, savedMsg) {
   out.replaceChildren(...parts);
   const signup = $("#f-family"); if (signup) signup.hidden = true;   // so nobody signs up twice by accident
   if (savedMsg) st.scrollIntoView({ block: "start", behavior: "smooth" });
+}
+function mePhotos(res) {
+  const card = el("div", "card");
+  card.append(el("h3", null, "📸 Share a Christmas photo"));
+  card.append(el("p", "hint", res.hasAdopter
+    ? "Snap a picture of Christmas morning, the kids with their gifts, or a thank-you sign, and send it to the person who adopted your family. It goes only to your adopter and our crew. We never post it anywhere."
+    : "Snap a picture of Christmas morning and send it to our crew. We never post it anywhere."));
+  const form = document.createElement("form"); form.noValidate = true;
+  let photo = null;
+  const lab = el("label", "drop"); const inp = document.createElement("input"); inp.type = "file"; inp.accept = "image/*";
+  const txt = el("span", "drop-txt", "📷 Tap to choose a photo"); const thumb = el("img", "thumb"); thumb.alt = ""; thumb.hidden = true;
+  lab.append(inp, txt, thumb); form.append(lab);
+  inp.addEventListener("change", async () => {
+    photo = null; thumb.hidden = true; const file = inp.files && inp.files[0]; if (!file) return;
+    txt.textContent = "Getting it ready…";
+    try {
+      if (!(file.type || "").startsWith("image/") && !/\.(heic|heif)$/i.test(file.name)) throw new Error("Please choose a photo.");
+      const p = await prepFile(file, 1600); photo = { name: p.name, type: p.type, data: p.data };
+      txt.textContent = "✓ Ready to send"; if (p.preview) { thumb.src = p.preview; thumb.hidden = false; }
+    } catch (err) { txt.textContent = err.message || "That photo didn't work. Please try another."; inp.value = ""; }
+  });
+  const note = el("label", "f", res.hasAdopter ? "A note to your adopter (optional)" : "A note to the crew (optional)");
+  const ta = document.createElement("textarea"); ta.rows = 2; ta.maxLength = 500; ta.placeholder = "Thank you so much! The kids were so excited…"; note.append(ta); form.append(note);
+  let shareBox = null;
+  if (res.hasAdopter) {
+    const sl = el("label", "row small"); sl.style.cssText = "display:flex;gap:8px;align-items:center;margin-top:8px";
+    shareBox = document.createElement("input"); shareBox.type = "checkbox"; shareBox.checked = true; shareBox.style.cssText = "width:18px;height:18px";
+    sl.append(shareBox, document.createTextNode("Send it to our adopter")); form.append(sl);
+  }
+  const btn = el("button", "btn", "Send photo"); btn.type = "submit";
+  const actions = el("div", "actions"); actions.style.marginTop = "12px"; actions.append(btn);
+  const msg = el("div", "msg err"); msg.setAttribute("role", "alert");
+  form.append(actions, msg);
+  form.addEventListener("submit", async e => {
+    e.preventDefault(); msg.classList.remove("show");
+    if (!photo) { msg.textContent = "Choose a photo first."; msg.classList.add("show"); return; }
+    btn.disabled = true; btn.textContent = "Sending…";
+    try {
+      const r = await meCall({ type: "family_photo", photo, note: ta.value.trim(), share: shareBox ? shareBox.checked : false });
+      if (!r || !r.ok) { msg.textContent = (r && r.error) || "Something went wrong. Please try again."; msg.classList.add("show"); return; }
+      meDraw(r, r.msg);
+    } catch (err) { msg.textContent = "We couldn't send that. Check your connection and try again."; msg.classList.add("show"); }
+    finally { btn.disabled = false; btn.textContent = "Send photo"; }
+  });
+  card.append(form);
+  if ((res.photos || []).length) {
+    const list = el("div"); list.style.marginTop = "12px";
+    list.append(el("p", "hint", "You've shared " + res.photos.length + " photo" + (res.photos.length === 1 ? "" : "s") + ":"));
+    res.photos.forEach(p => {
+      const row = el("p", "small");
+      row.append(document.createTextNode("📸 " + new Date(p.when).toLocaleDateString(undefined, { month: "short", day: "numeric" }) + (p.shared ? " · sent to your adopter" : " · crew only") + (p.note ? " · “" + p.note + "”" : "") + "  "));
+      const rm = el("button", "btn ghost small", "Remove"); rm.type = "button";
+      rm.addEventListener("click", async () => {
+        if (rm.dataset.sure !== "1") { rm.dataset.sure = "1"; rm.textContent = "Tap again to remove"; return; }
+        rm.disabled = true;
+        try { const r = await meCall({ type: "family_photo_remove", photoId: p.id }); if (r && r.ok) meDraw(r, r.msg); } catch (e) { rm.disabled = false; }
+      });
+      row.append(rm); list.append(row);
+    });
+    card.append(list);
+  }
+  return card;
 }
 function meMessages(res) {
   const box = el("div", "card crew-msgs");

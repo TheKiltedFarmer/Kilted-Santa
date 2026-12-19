@@ -1457,6 +1457,7 @@ function famCard(f) {
           me.isAdopt && awaitingReply(f) ? h("span", { class: "badge b-red", text: "💬 Adopter wrote" }) : null,
           me.isAdopt && familyWrote(f) ? h("span", { class: "badge b-red", text: "💬 Family wrote" }) : null,
           f.onHold ? h("span", { class: "badge b-red", text: "⏸ On hold" }) : null,
+          (f.photos || []).length ? h("span", { class: "badge b-adopted", text: "📸 " + f.photos.length + " Christmas photo" + (f.photos.length === 1 ? "" : "s") }) : null,
           me.isAdopt && f.changeReq ? h("span", { class: "badge b-red", text: "📍 Wants a new " + changeWhat(f.changeReq) }) : null,
           adopterIsFamily(f) ? h("span", { class: "badge b-red", text: "⚠️ Adopter is also a family" }) : null,
           ["Adopted", "Delivered"].includes(f.status) && !isSwing(f) ? h("span", { class: "badge " + (f.handedOff ? "b-adopted" : f.delivery === "Adopter" ? "b-pending" : "b-role"), text: f.handedOff && f.status === "Adopted" ? "🤝 Handed off" : f.delivery === "Adopter" ? "🎁 Adopter delivers" : "🛷 Santa delivers" }) : null,
@@ -1512,6 +1513,11 @@ function famBody(f) {
       canChat(f.handledBy) ? h("button", { class: "btn ghost sm", onclick: () => chatWith(f.handledBy, "About Family " + f.id + ": ") }, "💬 Ask " + firstName(f.handledBy)) : null,
       !f.onHold && ui.holdFor !== f.id ? h("button", { class: "btn ghost sm", onclick: () => { ui.holdFor = f.id; render(true); } }, "⏸ Put this family on hold") : null));
     if (ui.holdFor === f.id && !f.onHold) body.append(holdForm(f));
+    if ((f.photos || []).length) body.append(h("div", { class: "block" }, h("h4", null, "📸 Christmas photos from the family"),
+      h("p", { class: "tiny muted", style: "margin:0 0 6px", text: "Sent from their sign-up page. Never post these or share them outside the crew and the family's adopter." }),
+      h("div", { class: "stack", style: "gap:6px" }, f.photos.map(p => h("div", { class: "row", style: "align-items:center" },
+        h("button", { class: "btn ghost sm", onclick: e => viewXmasPhoto(e.currentTarget, f.id, p) }, "📸 View"),
+        h("span", { class: "small", text: new Date(p.when).toLocaleDateString(undefined, { month: "short", day: "numeric" }) + (p.shared ? " · sent to their adopter" : " · crew only") + (p.note ? " · “" + p.note + "”" : "") }))))));
     if (f.inArea && f.inArea !== "Yes") body.append(h("div", { class: "banner", text: "⚠️ ZIP " + (f.zip || "") + " is outside " + S.serviceArea + ". Make sure a Santa team can reach them before approving." }));
   }
 
@@ -1676,6 +1682,26 @@ async function viewFile(btn, familyId, which) {
         h("p", null, "This file is a " + (r.type === "application/pdf" ? "PDF" : "photo your browser can't preview") + "."),
         h("a", { class: "btn", href: url, target: "_blank", rel: "noopener", download: r.name }, "Open it"));
     }
+  } catch (e) {} finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = old; } }
+}
+
+async function viewXmasPhoto(btn, familyId, p) {
+  btn.disabled = true; const old = btn.textContent; btn.textContent = "Loading…";
+  try {
+    const r = await api("xmas_photo", { photoId: p.id }, false);
+    const bin = atob(r.data); const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: r.type }));
+    const title = "Christmas photo · Family " + familyId;
+    modal(h("h3", { style: "margin-bottom:10px", text: title }),
+      /heic|heif/.test(r.type) ? h("a", { class: "btn", href: url, download: title + ".heic" }, "Open the photo") : h("img", { src: url, alt: title }),
+      p.note ? h("p", { text: "“" + p.note + "”" }) : null,
+      h("p", { class: "tiny muted", text: "Just for the crew and the family's adopter. Never posted." }),
+      h("button", { class: "btn ghost sm", onclick: async e => {
+        const b = e.currentTarget;
+        if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Tap again to take it down"; return; }
+        if (await act(b, "xmas_photo_remove", { photoId: p.id })) { const ov = b.closest(".overlay"); if (ov) ov.remove(); }
+      } }, "Take this photo down"));
   } catch (e) {} finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = old; } }
 }
 
