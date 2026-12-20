@@ -494,14 +494,8 @@
 
       <fieldset style="margin-top:20px">
         <legend>Getting the gifts there</legend>
-        <div class="choices">
-          <label class="choice"><input type="radio" name="giftPlan" value="Drop gifts off for Santa to deliver" checked>
-            <div><b>I'll drop gifts off with you</b><span>A Kilted Santa delivers them on Christmas Eve.</span></div></label>
-          <label class="choice"><input type="radio" name="giftPlan" value="I'll deliver myself">
-            <div><b>I'll deliver them myself</b><span>Only with a direct connection, arranged with the family.</span></div></label>
-          <label class="choice"><input type="radio" name="giftPlan" value="Not sure yet">
-            <div><b>Not sure yet</b><span>Let's talk it through.</span></div></label>
-        </div>
+        <input type="hidden" name="giftPlan" value="I'll deliver myself">
+        <div class="me-lock" style="margin-top:0">🎁 <b>You'll bring the gifts to your family yourself.</b> Our Santas' Christmas Eve routes are full this year, so new adopters deliver their own gifts. Don't worry, you won't be on your own: an ELF will help set it up. Pick <b>Through a volunteer</b> above if you'd rather stay anonymous, and we'll help arrange a hand-off.</div>
         <label class="f" style="margin-top:14px">Anything else? <span class="hint">(optional)</span>
           <textarea name="notes"></textarea></label>
       </fieldset>
@@ -1069,10 +1063,8 @@ $("#f-adopt").addEventListener("submit", async e => {
   if (!picked) return backToList(false);
   if (!val(f, "name")) return showErr(f, "Please add your name.");
   if (!val(f, "phone") && !val(f, "email")) return showErr(f, "Please add a phone number or email so we can reach you.");
-  let giftPlan = radio(f, "giftPlan");
+  let giftPlan = val(f, "giftPlan") || radio(f, "giftPlan");
   const connection = radio(f, "connection");
-  if (giftPlan === "I'll deliver myself" && connection !== "Directly with the family")
-    return showErr(f, "Delivering yourself needs a direct connection with the family. Choose “Directly with the family” or let Santa deliver.");
 
   const id = picked.id;
   const chosen = picked;
@@ -1091,7 +1083,7 @@ $("#f-adopt").addEventListener("submit", async e => {
     success(f, "🎁", "Thank you, Christmas angel!", [
       connection === "Directly with the family"
         ? "We'll reach out within a couple of days to confirm and put you in touch with the family."
-        : "We'll reach out within a couple of days with drop-off details. The family will only know a kind neighbor came through.",
+        : "We'll reach out within a couple of days to help you get the gifts to them. If you'd like, we'll arrange a hand-off so the family only knows a kind neighbor came through.",
       "You just made someone's Christmas."
     ], wrap);
     const s = document.querySelector("#p-adopt .success");
@@ -1158,7 +1150,7 @@ function deliveryBox(familyId, contact, res) {
   const selfDeliver = res.delivery === "Adopter";
   box.append(el("h3", null, selfDeliver ? "🎁 You're delivering the gifts" : "🛷 Kilted Santas deliver your gifts"));
   box.append(el("p", "hint", selfDeliver
-    ? "You asked to connect directly with your family, so you'll bring the gifts yourself. Let us know how it's going. When the gifts are delivered, tap \"✅ We delivered!\" so we can check them off."
+    ? "You're bringing the gifts to your family yourself, and an ELF will help set that up. Let us know how it's going. When the gifts are delivered, tap \"✅ We delivered!\" so we can check them off."
     : "Bring your wrapped gifts (with the family number " + familyId + " on every gift) to a drop-off spot, and our Santas will deliver them on Christmas Eve. Tap \"Dropped off\" once they're in."));
   if (res.deadline && res.status !== "Delivered") {
     const due = el("p"); due.style.cssText = "font-weight:800;margin:4px 0 8px";
