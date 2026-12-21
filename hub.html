@@ -742,7 +742,9 @@ const giftsLate = f => f.status === "Adopted" && !isSwing(f) && !giftsIn(f);
 const lastTouch = t => Math.max(new Date(t.claimedAt || t.created).getTime() || 0, ...(t.updates || []).map(u => new Date(u.when).getTime() || 0));
 const stuckDays = t => Math.floor((Date.now() - lastTouch(t)) / DAY);
 const isStuck = t => t.status === "Claimed" && stuckDays(t) >= 7;
-const realTeams = () => teamNames().filter(t => t.toLowerCase() !== String(S.randomRoute || "").toLowerCase());
+// The random route counts as a real team once a Santa rides it.
+const realTeams = () => teamNames().filter(t => t.toLowerCase() !== String(S.randomRoute || "").toLowerCase()
+  || S.crew.some(c => c.access === "Approved" && (c.team || "").trim().toLowerCase() === t.toLowerCase()));
 function needsAttention() {
   const F = S.families.filter(f => !isSwing(f)), rows = [];
   const add = (n, ico, title, sub, label, fn) => { if (n) rows.push([ico, title, sub, label, fn]); };
