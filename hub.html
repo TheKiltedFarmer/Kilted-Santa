@@ -661,9 +661,12 @@ function viewHome() {
       h("h2", { style: "font-size:24px" }, me.isLead ? "Welcome back, " + firstName(me.name) + " 🎅" : "Hi " + firstName(me.name) + ", thanks for being an ELF 🎄"),
       h("p", { class: "muted", style: "margin:6px 0 0" }, roleLine),
       h("div", { class: "row", style: "margin-top:10px" }, h("a", { class: "btn ghost sm", href: "guide.html" }, "📖 ELF Guide: how the hub works & ways to help"))),
+    shareCard(),
+    me.isAdopt ? null : startHere(),
     findBox("", v => { if (v.trim()) go("families", { famSearch: v }); }),
     me.isAdopt ? needsAttention() : null,
     stats, copyNums,
+    me.isAdopt ? startHere() : null,
     gfmCard(true),
     h("div", { class: "section-title" }, h("h2", null, "Ways to help right now"), h("button", { class: "btn sm gold", onclick: () => go("tasks", { newTask: {} }) }, "+ Post a task")),
     h("div", { class: "card" }, waysToHelp()),
@@ -690,6 +693,7 @@ function feedTarget(l) {
   }
   if (/^(welcomed|updated|re-sent|sent a new ELF code)|New volunteer/.test(l.what)) return { label: "Crew", go: () => go("crew") };
   if (/Cheers wall|shout-out/.test(l.what)) return { label: "Cheers", go: () => go("cheers") };
+  if (/post for everyone to share|shared the post|post to share/.test(l.what)) return { label: "Home", go: () => go("home") };
   if (/thank-you board|^thanked /.test(l.what)) return { label: "Thank-yous", go: () => go("thanks") };
   if (/Christmas help list/.test(l.what)) return { label: "Help list", go: () => go("families", { resOpen: true }) };
   return null;
@@ -849,6 +853,71 @@ function numbersPost() {
 }
 function stat(n, label, onclick, alert) {
   return h("button", { class: "stat" + (alert ? " alert" : ""), onclick }, h("b", { text: n }), h("span", { text: label }));
+}
+/* ---------- post to share ---------- */
+// One post the whole crew shares. Adoption ELVES and Leads set it; everyone taps "I shared it".
+function shareCard() {
+  const x = S.settings && S.settings.sharePost;
+  const editing = ui.shareEdit;
+  if (editing && me.isAdopt) {
+    const form = h("form", { class: "card stack", style: "border:2px solid var(--gold)", "data-draft": "sharepost", onsubmit: async e => {
+        e.preventDefault(); const fd = new FormData(form);
+        if (await act($("button[type=submit]", form), "share_set", { text: fd.get("text"), url: fd.get("url") })) { ui.shareEdit = false; render(true); }
+      } },
+      h("h3", { style: "font-size:19px", text: "📣 Post for everyone to share" }),
+      h("p", { class: "small muted", style: "margin:0", text: "Put up a Facebook post (on the Kilted Santa page), paste its link here, and every ELF sees it at the top of Home with a Share button. Add the text too, so people can copy it to Instagram or their own page." }),
+      h("label", { class: "f" }, "Link to the post", h("input", { type: "url", name: "url", value: x ? x.url : "", placeholder: "https://www.facebook.com/…" })),
+      h("label", { class: "f" }, "Post text (optional)", h("textarea", { name: "text", rows: 4, maxlength: 2000, value: x ? x.text : "" })),
+      h("div", { class: "row" }, h("button", { class: "btn", type: "submit" }, "Put it up"),
+        h("button", { class: "btn ghost", type: "button", onclick: () => { ui.shareEdit = false; render(true); } }, "Cancel"),
+        x ? h("button", { class: "btn ghost", type: "button", style: "margin-left:auto", onclick: async e => { if (confirmInline(e.currentTarget, "Take it down?") && await act(e.currentTarget, "share_set", { text: "", url: "" })) { ui.shareEdit = false; render(true); } } }, "Take it down") : null));
+    return form;
+  }
+  if (!x) return me.isAdopt ? h("div", { class: "card row" },
+    h("span", { class: "grow", text: "📣 Want the whole crew sharing the same post today? Social media is powerful: every like and comment helps." }),
+    h("button", { class: "btn sm gold", onclick: () => { ui.shareEdit = true; render(true); } }, "Set a post to share")) : null;
+  const shared = x.shared || [], iDid = shared.some(s => s.id === me.id);
+  const doShare = async () => {
+    if (navigator.share) { try { await navigator.share({ text: x.text || undefined, url: x.url || undefined }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
+    copyText([x.text, x.url].filter(Boolean).join("\n\n"));
+  };
+  return h("div", { class: "card stack", style: "border:2px solid var(--gold);background:linear-gradient(135deg,#fff,#fdf6e6)" },
+    h("div", { class: "row" }, h("h3", { style: "font-size:19px", text: "📣 Share this today" }),
+      h("span", { class: "tiny muted", style: "margin-left:auto", text: "from " + firstName(x.by) + " · " + ago(x.when) })),
+    h("p", { class: "small", style: "margin:0", text: "Social media is how families find adopters and adopters find us. Every share, like and comment helps. If you can, share this one:" }),
+    x.text ? h("div", { class: "block small", style: "white-space:pre-wrap;max-height:9em;overflow:auto", text: x.text }) : null,
+    h("div", { class: "row" },
+      x.url ? h("a", { class: "btn sm", href: x.url, target: "_blank", rel: "noopener" }, "👉 Open the post") : null,
+      h("button", { class: "btn ghost sm", onclick: doShare }, "📤 Share"),
+      x.text ? h("button", { class: "btn ghost sm", onclick: () => copyText(x.text + (x.url ? "\n\n" + x.url : "")) }, "📋 Copy text") : null,
+      h("button", { class: "btn sm " + (iDid ? "ghost" : "gold"), onclick: e => act(e.currentTarget, "share_done", {}) }, iDid ? "✅ You shared it (undo)" : "✅ I shared it"),
+      me.isAdopt ? h("button", { class: "linkish small", style: "margin-left:auto", onclick: () => { ui.shareEdit = true; render(true); } }, "Change") : null),
+    h("div", { class: "tiny muted", text: shared.length ? "🎉 Shared by " + shared.map(s => s.id === me.id ? "you" : firstName(s.name)).join(", ") : "Be the first to share it!" }));
+}
+/* ---------- start here ---------- */
+// For ELVES who ask "what can I do?": things anyone can do right now, no permission needed.
+function startHere() {
+  const F = S.families;
+  const quietN = F.filter(f => needsDrop(f) && f.status === "Adopted" && !f.team).length;
+  const openTasks = S.tasks.filter(t => t.status === "Open" && !t.claimedBy).length;
+  const waiting = F.filter(f => f.status === "Available" && !f.onHold).length;
+  const sp = S.settings && S.settings.sharePost;
+  const items = [
+    sp ? ["📣", "Share today's post", "It's at the top of this page. Takes 10 seconds and really helps.", "Scroll up", () => window.scrollTo({ top: 0, behavior: "smooth" })] : null,
+    waiting ? ["💌", "Share a family's story", plural(waiting, "family is", "families are") + " still waiting for an adopter. Each story comes with a ready-to-post write-up.", "Stories", () => go("stories")] : null,
+    quietN ? ["📦", "Deliver a quiet drop-off", plural(quietN, "family needs", "families need") + " their gifts dropped off. No Santa suit needed, just a car.", "Pick one", () => go("routes", { routeLane: "quiet" })] : null,
+    openTasks ? ["✅", "Grab a task from the board", plural(openTasks, "task is", "tasks are") + " waiting for someone: wrapping, calls, pickups and more.", "Tasks", () => go("tasks")] : null,
+    ["🎉", "Cheer someone on", "Post a thank-you, a wrapping-night photo, or a shout-out to another ELF.", "Cheers", () => go("cheers")],
+    ["💬", "Still not sure? Just ask", "Say hi in the Everyone chat and tell us what you're good at. We'll find you something.", "Chat", () => go("chat", { chatCh: "all" })]
+  ].filter(Boolean);
+  const open = ui.startOpen !== undefined ? ui.startOpen : !me.isAdopt;
+  return h("div", { class: "card stack" },
+    h("div", { class: "row" }, h("h3", { style: "font-size:19px", text: "👋 Not sure where to start? Anyone can do these:" }),
+      h("button", { class: "linkish small", style: "margin-left:auto", onclick: () => { ui.startOpen = !open; render(true); } }, open ? "Hide" : "Show")),
+    open ? items.map(([ic, t, sub, btn, fn]) => h("div", { class: "help-item" },
+      h("span", { "aria-hidden": "true", style: "font-size:22px", text: ic }),
+      h("div", { class: "grow" }, h("b", { text: t }), h("div", { class: "small muted", text: sub })),
+      h("button", { class: "btn sm", onclick: fn }, btn))) : null);
 }
 function waysToHelp() {
   const items = [];
