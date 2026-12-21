@@ -2326,12 +2326,17 @@ function removeCrewDialog(c) {
 // Never families: the hub asks every photo poster to confirm no one we serve is in it.
 const CHEER_EMOJI = ["🎉", "❤️", "🎅", "🙌", "😂"];
 const cheerPhotos = {};   // id -> object URL, loaded once per visit
+// New posts and new comments from others both count toward the Cheers badge.
+function cheerEvents() {
+  const out = [];
+  (S && S.cheers ? S.cheers : []).forEach(x => { out.push({ who: x.whoId, when: x.when }); (x.comments || []).forEach(c => out.push({ who: c.whoId, when: c.when })); });
+  return out;
+}
 function unseenCheers() {
-  const c = S && S.cheers ? S.cheers : [];
-  return c.filter(x => x.whoId !== me.id && (!seen.cheers || x.when > seen.cheers)).length;
+  return cheerEvents().filter(x => x.who !== me.id && (!seen.cheers || x.when > seen.cheers)).length;
 }
 function markCheersSeen() {
-  const last = (S.cheers || []).map(x => x.when).sort().pop();
+  const last = cheerEvents().map(x => x.when).sort().pop();
   if (last && last !== seen.cheers) { seen.cheers = last; try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch (e) {} }
 }
 async function shrinkPhoto(file) {
@@ -2380,7 +2385,26 @@ function cheerCard(x) {
     h("div", { class: "row", style: "margin-top:10px" },
       CHEER_EMOJI.map(e => h("button", { class: "react" + (x.mine.includes(e) ? " on" : ""), "aria-pressed": String(x.mine.includes(e)), title: "React " + e,
         onclick: ev => act(ev.currentTarget, "cheer_react", { id: x.id, emoji: e }) }, e, x.counts[e] ? h("span", { text: " " + x.counts[e] }) : null)),
-      mine || me.isLead ? h("button", { class: "btn ghost sm", style: "margin-left:auto", onclick: ev => { if (confirmInline(ev.currentTarget, "Remove?")) act(ev.currentTarget, "cheer_delete", { id: x.id }); } }, mine ? "Remove" : "Remove (Lead)") : null));
+      mine || me.isLead ? h("button", { class: "btn ghost sm", style: "margin-left:auto", onclick: ev => { if (confirmInline(ev.currentTarget, "Remove?")) act(ev.currentTarget, "cheer_delete", { id: x.id }); } }, mine ? "Remove" : "Remove (Lead)") : null),
+    cheerComments(x));
+}
+function cheerComments(x) {
+  const list = x.comments || [];
+  const form = h("form", { class: "row", style: "margin-top:8px", "data-draft": "cc:" + x.id, onsubmit: async e => {
+      e.preventDefault();
+      const inp = $("input", form), text = inp.value.trim();
+      if (!text) return;
+      if (await act($("button", form), "cheer_comment", { id: x.id, text })) inp.value = "";
+    } },
+    h("input", { type: "text", maxlength: 400, placeholder: "Write a comment…", "aria-label": "Comment", style: "flex:1 1 180px;width:auto" }),
+    h("button", { class: "btn sm", type: "submit" }, "Comment"));
+  return h("div", { style: "margin-top:10px;border-top:1px solid var(--line,#e5e0d5);padding-top:8px" },
+    list.map(c => h("div", { class: "small", style: "margin:4px 0;display:flex;gap:6px;align-items:baseline;flex-wrap:wrap" },
+      h("b", { text: c.whoId === me.id ? "You" : firstName(c.who) }),
+      h("span", { style: "white-space:pre-wrap;flex:1 1 160px", text: c.text }),
+      h("span", { class: "tiny muted", text: ago(c.when) }),
+      c.whoId === me.id || me.isLead ? h("button", { class: "linkish tiny", onclick: ev => { if (confirmInline(ev.currentTarget, "Remove?")) act(ev.currentTarget, "cheer_comment", { id: x.id, remove: c.id }); } }, "remove") : null)),
+    form);
 }
 function viewCheers() {
   markCheersSeen();
