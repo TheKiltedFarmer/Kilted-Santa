@@ -441,7 +441,7 @@ async function api(action, payload = {}, quiet) {
   if (res.state && (saving || my > appliedSeq)) {
     appliedSeq = Math.max(appliedSeq, my);
     const oldChat = S && S.chat ? S.chat : [];
-    S = res.state; S.chat = S.chat || []; me = res.me; mergeChat(oldChat);
+    S = res.state; S.chat = S.chat || []; me = res.me; fixRandomRoute(); mergeChat(oldChat);
     render(!quiet || saving);
   }
   if (res.msg && !quiet) toast(res.msg);
@@ -467,7 +467,7 @@ $("#login-form").addEventListener("submit", async e => {
       body: JSON.stringify({ type: "hub", action: "login", ...c }) }).then(r => r.json());
     if (!res.ok) throw new Error(res.error || "That didn't work.");
     cred = c; memCred = c; saveCred(c, f.remember.checked);
-    S = res.state; S.chat = S.chat || []; me = res.me; showApp();
+    S = res.state; S.chat = S.chat || []; me = res.me; fixRandomRoute(); showApp();
     toast("Welcome, " + firstName(me.name) + "! 🎄");
   } catch (err) {
     msg.textContent = err.message || "We couldn't reach the hub. Check your connection.";
@@ -501,7 +501,25 @@ function toast(text, err) {
   $("#toast-root").replaceChildren(t);
   setTimeout(() => t.remove(), err ? 5000 : 2600);
 }
-function firstName(n) { return String(n || "").split(/[\s(]/)[0] || n; }
+function firstName(n) {
+  const s = String(n || "").trim();
+  if (/^the\s/i.test(s)) return s.split("(")[0].trim();   // "The Old Church", not "The"
+  return s.split(/[\s(]/)[0] || n;
+}
+// The random route rides with the Lead Santa. If he renamed his team (e.g. "Santa Justin"),
+// follow him, and fold any stops still filed under the old name into his team.
+function fixRandomRoute() {
+  if (!S || !S.crew) return;
+  const old = String(S.randomRoute || "").trim(), lo = old.toLowerCase();
+  if (S.crew.some(c => c.access === "Approved" && (c.team || "").trim().toLowerCase() === lo)) return;
+  const lead = S.crew.find(c => c.access === "Approved" && c.team && /^justin\b/i.test(c.name || "") && c.randomOk)
+    || S.crew.find(c => c.access === "Approved" && c.team && /^justin\b/i.test(c.name || ""));
+  if (!lead) return;
+  const nu = lead.team.trim();
+  S.randomRoute = nu;
+  (S.families || []).forEach(f => { if ((f.team || "").trim().toLowerCase() === lo) f.team = nu; });
+  if (me && (me.team || "").trim().toLowerCase() === lo) me.team = nu;
+}
 function ago(iso) {
   if (!iso) return "";
   const d = new Date(iso); if (isNaN(d)) return iso;
