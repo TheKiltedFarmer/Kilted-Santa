@@ -859,18 +859,19 @@ function stat(n, label, onclick, alert) {
 function shareCard() {
   const x = S.settings && S.settings.sharePost;
   const editing = ui.shareEdit;
-  if (editing && me.isAdopt) {
+  if (editing && (me.isAdopt || x)) {
     const form = h("form", { class: "card stack", style: "border:2px solid var(--gold)", "data-draft": "sharepost", onsubmit: async e => {
         e.preventDefault(); const fd = new FormData(form);
-        if (await act($("button[type=submit]", form), "share_set", { text: fd.get("text"), url: fd.get("url") })) { ui.shareEdit = false; render(true); }
+        if (await act($("button[type=submit]", form), "share_set", { text: fd.get("text"), url: me.isAdopt ? fd.get("url") : (x ? x.url : "") })) { ui.shareEdit = false; render(true); }
       } },
       h("h3", { style: "font-size:19px", text: "📣 Post for everyone to share" }),
       h("p", { class: "small muted", style: "margin:0", text: "Put up a Facebook post (on the Kilted Santa page), paste its link here, and every ELF sees it at the top of Home with a Share button. Add the text too, so people can copy it to Instagram or their own page." }),
-      h("label", { class: "f" }, "Link to the post", h("input", { type: "url", name: "url", value: x ? x.url : "", placeholder: "https://www.facebook.com/…" })),
+      me.isAdopt ? h("label", { class: "f" }, "Link to the post", h("input", { type: "url", name: "url", value: x ? x.url : "", placeholder: "https://www.facebook.com/…" }))
+        : h("p", { class: "small", style: "margin:0", text: "Fix the text everyone copies and shares (a missed sponsor, a name, a typo). If the Facebook post itself needs the change too, add a note below so the person who posted it can update it." }),
       h("label", { class: "f" }, "Post text (optional)", h("textarea", { name: "text", rows: 4, maxlength: 2000, value: x ? x.text : "" })),
-      h("div", { class: "row" }, h("button", { class: "btn", type: "submit" }, "Put it up"),
+      h("div", { class: "row" }, h("button", { class: "btn", type: "submit" }, x ? "Save" : "Put it up"),
         h("button", { class: "btn ghost", type: "button", onclick: () => { ui.shareEdit = false; render(true); } }, "Cancel"),
-        x ? h("button", { class: "btn ghost", type: "button", style: "margin-left:auto", onclick: async e => { if (confirmInline(e.currentTarget, "Take it down?") && await act(e.currentTarget, "share_set", { text: "", url: "" })) { ui.shareEdit = false; render(true); } } }, "Take it down") : null));
+        x && me.isAdopt ? h("button", { class: "btn ghost", type: "button", style: "margin-left:auto", onclick: async e => { if (confirmInline(e.currentTarget, "Take it down?") && await act(e.currentTarget, "share_set", { text: "", url: "" })) { ui.shareEdit = false; render(true); } } }, "Take it down") : null));
     return form;
   }
   if (!x) return me.isAdopt ? h("div", { class: "card row" },
@@ -883,7 +884,7 @@ function shareCard() {
   };
   return h("div", { class: "card stack", style: "border:2px solid var(--gold);background:linear-gradient(135deg,#fff,#fdf6e6)" },
     h("div", { class: "row" }, h("h3", { style: "font-size:19px", text: "📣 Share this today" }),
-      h("span", { class: "tiny muted", style: "margin-left:auto", text: "from " + firstName(x.by) + " · " + ago(x.when) })),
+      h("span", { class: "tiny muted", style: "margin-left:auto", text: "from " + firstName(x.by) + " · " + ago(x.when) + (x.edited ? " · edited by " + firstName(x.editedBy) + " " + ago(x.edited) : "") })),
     h("p", { class: "small", style: "margin:0", text: "Social media is how families find adopters and adopters find us. Every share, like and comment helps. If you can, share this one:" }),
     x.text ? h("div", { class: "block small", style: "white-space:pre-wrap;max-height:9em;overflow:auto", text: x.text }) : null,
     h("div", { class: "row" },
@@ -891,8 +892,29 @@ function shareCard() {
       h("button", { class: "btn ghost sm", onclick: doShare }, "📤 Share"),
       x.text ? h("button", { class: "btn ghost sm", onclick: () => copyText(x.text + (x.url ? "\n\n" + x.url : "")) }, "📋 Copy text") : null,
       h("button", { class: "btn sm " + (iDid ? "ghost" : "gold"), onclick: e => act(e.currentTarget, "share_done", {}) }, iDid ? "✅ You shared it (undo)" : "✅ I shared it"),
-      me.isAdopt ? h("button", { class: "linkish small", style: "margin-left:auto", onclick: () => { ui.shareEdit = true; render(true); } }, "Change") : null),
-    h("div", { class: "tiny muted", text: shared.length ? "🎉 Shared by " + shared.map(s => s.id === me.id ? "you" : firstName(s.name)).join(", ") : "Be the first to share it!" }));
+      h("button", { class: "linkish small", style: "margin-left:auto", onclick: () => { ui.shareEdit = true; render(true); } }, "✏️ Edit")),
+    h("div", { class: "tiny muted", text: shared.length ? "🎉 Shared by " + shared.map(s => s.id === me.id ? "you" : firstName(s.name)).join(", ") : "Be the first to share it!" }),
+    shareNotes(x));
+}
+// "Did we miss someone?" Any ELF can flag a missed sponsor, name or typo. Adoption ELVES and Leads mark them fixed.
+function shareNotes(x) {
+  const notes = x.notes || [], open = notes.filter(n => !n.fixed);
+  const form = h("form", { class: "row", "data-draft": "sharenote", onsubmit: async e => {
+      e.preventDefault(); const inp = $("input", form), text = inp.value.trim(); if (!text) return;
+      if (await act($("button", form), "share_note", { text })) { inp.value = ""; ui.shareNoteOpen = false; render(true); }
+    } },
+    h("input", { type: "text", maxlength: 300, placeholder: "e.g. You missed Ramsey Flow Works, they had a giving tree", "aria-label": "What was missed", style: "flex:1 1 220px;width:auto" }),
+    h("button", { class: "btn sm", type: "submit" }, "Send"));
+  return h("div", { class: "stack", style: "gap:6px;border-top:1px solid var(--line);padding-top:8px" },
+    notes.length ? h("div", { class: "small", style: "font-weight:700", text: open.length ? "✏️ " + plural(open.length, "fix suggested", "fixes suggested") + (me.isAdopt ? ": update the Facebook post, then tap Fixed" : "") : "✏️ All suggested fixes are done ✅" }) : null,
+    notes.map(n => h("div", { class: "small", style: "display:flex;gap:6px;flex-wrap:wrap;align-items:baseline;" + (n.fixed ? "opacity:.6" : "") },
+      h("span", { text: n.fixed ? "✅" : "•" }), h("b", { text: n.whoId === me.id ? "You" : firstName(n.who) }),
+      h("span", { style: "flex:1 1 180px;" + (n.fixed ? "text-decoration:line-through" : ""), text: n.text }),
+      h("span", { class: "tiny muted", text: ago(n.when) }),
+      me.isAdopt || n.whoId === me.id ? h("button", { class: "linkish tiny", onclick: e => act(e.currentTarget, "share_note", { done: n.id }) }, n.fixed ? "undo" : (me.isAdopt ? "Fixed" : "never mind")) : null)),
+    ui.shareNoteOpen ? form : h("div", { class: "row" },
+      h("button", { class: "linkish small", onclick: () => { ui.shareNoteOpen = true; render(true); } }, "📝 Leave a note for whoever posted it"),
+      h("button", { class: "linkish small", onclick: () => go("thanks") }, "💚 Add a missed sponsor to the Thank-yous board")));
 }
 /* ---------- start here ---------- */
 // For ELVES who ask "what can I do?": things anyone can do right now, no permission needed.
