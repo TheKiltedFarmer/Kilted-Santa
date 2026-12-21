@@ -862,6 +862,8 @@ function waysToHelp() {
   F.filter(f => f.status === "Available" && /^(Yes|Story only)/.test(f.share)).slice(0, 3).forEach(f =>
     items.push(["📣", "Share Family " + f.id + "'s story so they find an adopter", kidsLine(f), "Get the post", () => go("stories")]));
   const randomLeft = F.filter(f => f.status === "Available" && !f.team).length;
+  const quietGrab = F.filter(f => needsDrop(f) && f.status === "Adopted" && !f.team).length;
+  if (quietGrab) items.push(["📦", plural(quietGrab, "quiet drop-off needs", "quiet drop-offs need") + " a driver", "No Santa needed. Pick one, grab the wrapped gifts, drop them off.", "Pick one", () => go("routes", { routeLane: "quiet" })]);
   if (me.isLead && randomLeft) items.push(["🎲", randomLeft + " famil" + (randomLeft === 1 ? "y isn't" : "ies aren't") + " adopted yet", "Share their stories, or plan them as random deliveries", "Routes", () => go("routes")]);
   if (me.isAdopt) F.filter(f => f.status === "Swing-by request" && !f.team).slice(0, 2).forEach(f =>
     items.push(["🎅", "Plan swing-by " + f.id, kidsLine(f) + (f.town ? " · " + f.town : ""), "Plan", () => go("routes")]));
@@ -1665,11 +1667,12 @@ function routeEditor(f) {
   const teams = teamNames();
   const form = h("form", { class: "row", "data-draft": "route:" + f.id, onsubmit: async e => {
       e.preventDefault(); const fd = new FormData(form);
-      await act($("button", form), "fam_route", { familyId: f.id, team: fd.get("team"), stop: fd.get("stop") });
+      await act($("button", form), "fam_route", { familyId: f.id, team: fd.get("team"), stop: fd.get("stop"), day: fd.get("day") || "" });
     } },
     h("span", { class: "small", style: "font-weight:700", text: "🛷 Route:" }),
     h("input", { type: "text", name: "team", value: f.team, list: "team-list", placeholder: "Santa team", style: "width:auto;flex:1 1 140px" }),
     h("input", { type: "text", name: "stop", value: f.stop, inputmode: "numeric", placeholder: "Stop #", style: "width:80px" }),
+    daySelect(f.day),
     h("button", { class: "btn sm", type: "submit" }, "Save"),
     (f.status === "Available" || f.status === "Swing-by request") && (f.team || "").toLowerCase() !== S.randomRoute.toLowerCase()
       ? h("button", { class: "btn ghost sm", type: "button", onclick: e => act(e.currentTarget, "fam_route", { familyId: f.id, team: S.randomRoute, stop: "" }) }, "🎲 Put on " + S.randomRoute) : null,
@@ -1802,14 +1805,22 @@ function addSwingDialog() {
 /* ================= ROUTES ================= */
 function viewRoutes() {
   const adopterDel = S.families.filter(f => f.delivery === "Adopter" && ["Adopted", "Delivered"].includes(f.status));
-  const lane = ui.routeLane || "santa";
+  const quiet = S.families.filter(needsDrop);
+  const lane = ui.routeLane || (me.team || me.isAdopt ? "santa" : "quiet");
+  const santaLeft = S.families.filter(f => f.status === "Adopted" && !f.team && f.delivery !== "Adopter" && !f.handedOff && !needsDrop(f)).length;
   const laneChips = h("div", { class: "chips" },
-    h("button", { class: "chip", "aria-pressed": String(lane === "santa"), onclick: () => { ui.routeLane = "santa"; render(true); } }, "🛷 Santa deliveries"),
+    h("button", { class: "chip", "aria-pressed": String(lane === "santa"), onclick: () => { ui.routeLane = "santa"; render(true); } }, "🎅 Santa visits" + (santaLeft ? " (" + santaLeft + " need a team)" : "")),
+    h("button", { class: "chip", "aria-pressed": String(lane === "quiet"), onclick: () => { ui.routeLane = "quiet"; render(true); } },
+      "📦 Quiet drop-offs (" + quiet.filter(f => f.status !== "Delivered").length + " to go)"),
     h("button", { class: "chip", "aria-pressed": String(lane === "adopter"), onclick: () => { ui.routeLane = "adopter"; render(true); } },
       "🎁 Adopter deliveries (" + adopterDel.filter(f => f.status !== "Delivered").length + " to go)"));
-  if (lane === "adopter") return adopterDeliveries(adopterDel, laneChips);
-  const teams = teamNames();
-  const active = S.families.filter(f => ["Adopted", "Available", "Swing-by request", "Delivered"].includes(f.status) && f.delivery !== "Adopter");
+  const how = routeHowTo(quiet);
+  if (lane === "adopter") return adopterDeliveries(adopterDel, h("div", { class: "stack" }, how, laneChips));
+  if (lane === "quiet") return quietDropoffs(quiet, laneChips, how);
+  const teams = teamNames().filter(t => !isRun(t));
+  // Quiet drop-offs live in their own lane, unless a Santa team picked one up.
+  const active = S.families.filter(f => ["Adopted", "Available", "Swing-by request", "Delivered"].includes(f.status) && f.delivery !== "Adopter"
+    && (!needsDrop(f) || (f.team && !isRun(f.team))));
   const unassignedAdopted = active.filter(f => !f.team && f.status === "Adopted");
   const unassignedRandom = active.filter(f => !f.team && f.status === "Available");
   const unassignedSwing = active.filter(f => !f.team && f.status === "Swing-by request");
@@ -1830,17 +1841,19 @@ function viewRoutes() {
       "🎲 I'm comfortable doing random stops too (swing-bys and families nobody adopted)"));
 
   return h("div", { class: "stack" },
-    h("div", { class: "section-title", style: "margin-top:0" }, h("h2", null, "Christmas Eve routes")),
+    h("div", { class: "section-title", style: "margin-top:0" }, h("h2", null, "Delivery routes")),
+    how,
     laneChips,
     S.settings && S.settings.giftDeadline ? h("div", { class: "small", style: "font-weight:700", text: "🗓️ Gifts due " + S.settings.deadlineText }) : null,
     me.isLead ? teamSetupCard() : null,
     routeMapCard(active, ordered),
-    h("div", { class: "banner" }, "We plan the Santas around the adoptions. Each Santa team sees the addresses for its own stops as soon as they're assigned. Swing-bys and families nobody adopted are random stops 🎲: they go on " + S.randomRoute + " unless a Santa has said they're OK with random stops, and none of them are promised."),
+    h("div", { class: "banner" }, "🎅 These families asked for a Santa visit, so a Santa team takes them (any day up to Christmas Eve). Families who asked for a quiet drop-off are on the 📦 Quiet drop-offs tab, where any ELF can take them. Each Santa team sees the addresses for its own stops as soon as they're assigned. Swing-bys and families nobody adopted are random stops 🎲: they go on " + S.randomRoute + " unless a Santa has said they're OK with random stops, and none of them are promised."),
     me.isAdopt ? h("div", { class: "row" }, h("button", { class: "btn gold", onclick: addSwingDialog }, "🎅 + Add a swing-by (from Facebook or a call)")) : null,
     h("div", { class: "card" }, selfForm),
     ordered.length ? ordered.map(t => teamCard(t, active.filter(f => (f.team || "").trim().toLowerCase() === t.toLowerCase())))
       : h("div", { class: "card empty", text: "No Santa teams yet. Give yourself a team name above, or an Adoption ELF can put families on routes." }),
-    unassignedList("Adopted, needs a Santa (" + unassignedAdopted.length + ")", unassignedAdopted),
+    h("div", { id: "santa-grab" }, unassignedList("Adopted, wants a Santa visit, needs a team (" + unassignedAdopted.length + ")", unassignedAdopted,
+      me.team && !me.isAdopt ? "Tap “" + me.team + " takes this” to put one on your route. You'll see the address right away." : null)),
     unassignedList("Not adopted: random deliveries (" + unassignedRandom.length + ")", unassignedRandom,
       "Nobody has adopted these families yet. They go on " + S.randomRoute + " unless a Santa who's OK with random deliveries takes them."),
     unassignedList("Swing-by requests (" + unassignedSwing.length + ")", unassignedSwing,
@@ -1887,7 +1900,7 @@ function adopterDeliveries(list, laneChips) {
       me.isAdopt && f.status !== "Delivered" ? h("button", { class: "btn ghost sm", onclick: e => { if (confirmInline(e.currentTarget, "Delivered?")) act(e.currentTarget, "fam_status", { familyId: f.id, status: "Delivered" }); } }, "✅ Mark delivered") : null,
       me.isAdopt && f.adopterPhone ? telLinks(f.adopterPhone, "") : null));
   return h("div", { class: "stack" },
-    h("div", { class: "section-title", style: "margin-top:0" }, h("h2", null, "Christmas Eve routes")),
+    h("div", { class: "section-title", style: "margin-top:0" }, h("h2", null, "Delivery routes")),
     laneChips,
     h("div", { class: "banner" }, "These adopters asked to connect directly with their family, so they deliver the gifts themselves. No Santa route needed. They tap \"We delivered!\" on their wish-list page, and it shows here. If an adopter can't deliver after all, open the family and switch it to 🛷 Kilted Santas."),
     h("div", { class: "card" },
@@ -2011,7 +2024,109 @@ function unassignedList(title, list, note) {
       h("div", { class: "row" }, h("b", { text: famLabel(f) }), statusBadge(f.status, f), h("span", { class: "small muted", text: kidsLine(f) + (f.town ? " · " + f.town : "") }),
         f.inArea && f.inArea !== "Yes" ? h("span", { class: "badge b-red", text: "Outside area" }) : null),
       f.private && f.swingNotes ? h("div", { class: "small", style: "margin-top:4px", text: "📝 " + f.swingNotes }) : null,
-      me.isAdopt ? h("div", { style: "margin-top:8px" }, routeEditor(f)) : null))));
+      me.isAdopt ? h("div", { style: "margin-top:8px" }, routeEditor(f))
+        : me.team && f.status === "Adopted" ? h("div", { style: "margin-top:8px" }, claimRow(f, "🛷 " + me.team + " takes this")) : null))));
+}
+/* ---------- who delivers what ---------- */
+// Quiet drop-off: an adopted family the crew delivers, who said no to a Santa visit. Any ELF can take these.
+const needsDrop = f => ["Adopted", "Delivered"].includes(f.status) && f.delivery !== "Adopter" && !f.handedOff && !isSwing(f) && !/^yes/i.test(f.santaVisit || "");
+// An ELF with no Santa team delivers on their own run, "<First>'s drop-offs" (same rule as the server).
+const myRunName = () => String(me.name || "ELF").split(/[\s(]/)[0] + "'s drop-offs";
+const isRun = t => /'s drop-offs$/i.test(String(t || "").trim());
+const onMine = f => { const t = (f.team || "").trim().toLowerCase(); return !!t && (t === (me.team || "").trim().toLowerCase() || t === myRunName().toLowerCase()); };
+const giftReady = f => ["Wrapped", "Loaded", "Delivered"].includes(f.gift);
+function dayChoices() {
+  const out = [], now = new Date(); now.setHours(12, 0, 0, 0);
+  for (let i = 0; i < 14; i++) {
+    const x = new Date(now.getTime() + i * 864e5);
+    if (x.getMonth() !== 11 || x.getDate() > 24) break;
+    out.push(x.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) + (x.getDate() === 24 ? " (Christmas Eve)" : ""));
+  }
+  return out;
+}
+function daySelect(value) {
+  const opts = dayChoices();
+  if (value && !opts.includes(value)) opts.unshift(value);
+  return h("select", { name: "day", style: "width:auto", "aria-label": "Delivery day" },
+    h("option", { value: "" }, "Any day"), opts.map(o => h("option", { value: o, selected: o === value }, o)));
+}
+function pickupSpot() {
+  const list = placesOf(KIND_DROP), x = list.find(p => p.main) || list[0];
+  return x ? x.name + " (" + x.address + ")" : "the gift drop-off spot on the 📍 Locations tab";
+}
+function claimRow(f, label) {
+  const sel = daySelect("");
+  return h("div", { class: "row" }, sel,
+    h("button", { class: "btn sm", onclick: e => act(e.currentTarget, "deliver_claim", { familyId: f.id, day: sel.value }) }, label));
+}
+// The first thing anyone sees on Routes: what's theirs, and how to help.
+function routeHowTo(quiet) {
+  const mine = S.families.filter(f => onMine(f) && f.delivery !== "Adopter");
+  const left = mine.filter(f => f.status !== "Delivered");
+  const grabQuiet = quiet.filter(f => f.status === "Adopted" && !f.team);
+  const grabSanta = S.families.filter(f => f.status === "Adopted" && !f.team && f.delivery !== "Adopter" && !f.handedOff && !needsDrop(f));
+  const myQuiet = left.some(f => isRun(f.team));
+  const status = left.length ? "You have " + plural(left.length, "stop", "stops") + " to go" + (mine.length > left.length ? " (" + (mine.length - left.length) + " done)" : "") + "."
+    : mine.length ? "All your stops are done! 🎉 Thank you!"
+    : me.team ? "You're on " + me.team + ". No stops on your route yet."
+    : "You don't have any deliveries yet.";
+  return h("div", { class: "card stack", style: "border:2px solid var(--gold)" },
+    h("h3", { style: "font-size:19px", text: "🧭 How deliveries work" }),
+    h("div", { style: "font-weight:800", text: status }),
+    h("ol", { class: "small", style: "margin:0;padding-left:20px;display:grid;gap:4px" },
+      h("li", null, h("b", null, "Pick deliveries. "), me.team
+        ? "Santa visits go to Santa teams like yours. Quiet drop-offs (no Santa needed) are open to anyone, and a Santa can grab them too."
+        : "Quiet drop-offs need no Santa: any ELF with a car can take one. Santa visits go to the Santa teams."),
+      h("li", null, h("b", null, "Pick a day. "), "Deliveries can happen any day up to Christmas Eve. Pick the day you'll go."),
+      h("li", null, h("b", null, "Grab the gifts "), "at " + pickupSpot() + ". Every gift has its family number on it (like KS-012)."),
+      h("li", null, h("b", null, "Drive it. "), "Use 🧭 Open route in Google Maps, or Directions on each stop. Call or text the family if the notes say to."),
+      h("li", null, h("b", null, "Tap Delivered "), "at each stop, so the whole crew knows it's done.")),
+    h("div", { class: "row" },
+      left.length ? h("button", { class: "btn sm", onclick: () => { ui.routeLane = myQuiet && !(me.team && left.some(f => (f.team || "").toLowerCase() === me.team.toLowerCase())) ? "quiet" : "santa"; render(true); } }, "🛷 See my stops") : null,
+      grabQuiet.length ? h("button", { class: "btn ghost sm", onclick: () => { ui.routeLane = "quiet"; render(true); } }, "📦 " + plural(grabQuiet.length, "quiet drop-off", "quiet drop-offs") + " up for grabs") : null,
+      (me.team || me.isAdopt) && grabSanta.length ? h("button", { class: "btn ghost sm", onclick: () => { ui.routeLane = "santa"; render(true); setTimeout(() => { const e = document.getElementById("santa-grab"); if (e) e.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60); } }, "🎅 " + plural(grabSanta.length, "Santa visit needs", "Santa visits need") + " a team") : null));
+}
+// Quiet drop-offs: no Santa needed. Any ELF picks one, grabs the gifts, drops them off.
+function quietDropoffs(quiet, laneChips, how) {
+  const mine = quiet.filter(onMine).sort((a, b) => (a.status === "Delivered") - (b.status === "Delivered") || String(a.day).localeCompare(String(b.day)));
+  const grabs = quiet.filter(f => !f.team && f.status === "Adopted").sort((a, b) => (giftReady(b) - giftReady(a)) || String(a.town).localeCompare(String(b.town)));
+  const others = quiet.filter(f => f.team && !onMine(f)).sort((a, b) => String(a.team).localeCompare(String(b.team)));
+  const kidsN = f => plural((f.kids || []).length, "kid", "kids");
+  const mapsUrl = f => "https://maps.google.com/?q=" + encodeURIComponent(f.address + ", " + f.town + " MI " + (f.zip || ""));
+  const myStop = f => h("div", { class: "block" },
+    h("div", { class: "row" }, h("b", { text: famLabel(f) }), statusBadge(f.status, f), h("span", { class: "badge b-role", text: "🎁 " + f.gift }),
+      f.day ? h("span", { class: "badge", text: "🗓️ " + f.day }) : null),
+    h("div", { class: "small", style: "margin-top:4px", text: kidsLine(f) }),
+    f.address ? h("div", { class: "small", style: "margin-top:4px" }, "📍 " + f.address + ", " + f.town + " ", h("a", { href: mapsUrl(f), target: "_blank", rel: "noopener" }, "Directions"))
+      : h("div", { class: "small muted", text: f.town ? "📍 " + f.town : "" }),
+    f.private && f.privateNotes ? h("div", { class: "small", text: "📝 " + f.privateNotes }) : null,
+    f.private && f.phone ? h("div", { style: "margin-top:6px" }, telLinks(f.phone, "")) : null,
+    h("div", { class: "row", style: "margin-top:8px" },
+      f.status === "Delivered"
+        ? h("button", { class: "btn ghost sm", onclick: e => act(e.currentTarget, "fam_delivered", { familyId: f.id, undo: true }) }, "Undo")
+        : h("button", { class: "btn red sm", onclick: e => act(e.currentTarget, "fam_delivered", { familyId: f.id }) }, "📦 Delivered!"),
+      f.status !== "Delivered" ? h("button", { class: "btn ghost sm", onclick: e => { if (confirmInline(e.currentTarget, "Tap again to put it back")) act(e.currentTarget, "deliver_claim", { familyId: f.id, undo: true }); } }, "Can't make it? Put it back") : null));
+  const grabRow = f => h("div", { class: "help-item", style: "flex-wrap:wrap" },
+    h("div", { class: "grow" },
+      h("b", { text: famLabel(f) }), h("span", { class: "small muted", text: "  " + (f.town || "") + " · " + kidsN(f) }),
+      h("div", { class: "tiny", text: giftReady(f) ? "🎀 Gifts wrapped & ready to go" : "⏳ Gifts not wrapped yet (" + f.gift + "). You can still claim it for a later day." })),
+    claimRow(f, "I'll deliver this"),
+    me.isAdopt ? h("button", { class: "linkish small", onclick: () => goFamily(f.id) }, "Open") : null);
+  const routeBtn = mine.filter(f => f.status !== "Delivered" && f.address);
+  return h("div", { class: "stack" },
+    h("div", { class: "section-title", style: "margin-top:0" }, h("h2", null, "Delivery routes")),
+    how, laneChips,
+    h("div", { class: "banner" }, "📦 These families asked for a quiet drop-off: no Santa needed, just the gifts at the door (or a pickup they arrange). Any ELF can take them, and Santas can too. You'll see the address as soon as one is yours."),
+    h("div", { class: "section-title" }, h("h2", null, "Your drop-offs (" + mine.length + ")")),
+    mine.length ? h("div", { class: "card stack" }, routeBtn.length ? h("div", { class: "row" }, routeLinks(routeBtn)) : null, mine.map(myStop))
+      : h("div", { class: "card empty", text: "Nothing yet. Pick one below and it shows up here with the address." }),
+    h("div", { class: "section-title" }, h("h2", null, "Up for grabs (" + grabs.length + ")")),
+    grabs.length ? h("div", { class: "card stack" }, grabs.map(grabRow)) : h("div", { class: "card empty", text: "Every quiet drop-off has someone on it. 🎉" }),
+    others.length ? h("div", null,
+      h("div", { class: "section-title" }, h("h2", null, "Taken by the crew (" + others.length + ")")),
+      h("div", { class: "card stack" }, others.map(f => h("div", { class: "small" },
+        h("b", { text: famLabel(f) }), " · " + (f.town || "") + " · " + f.team + (f.day ? " · " + f.day : "") + (f.status === "Delivered" ? " · delivered ✅" : ""),
+        me.isAdopt ? h("button", { class: "linkish small", style: "margin-left:6px", onclick: () => goFamily(f.id) }, "Open") : null)))) : null);
 }
 function teamCard(team, stops) {
   stops.sort((a, b) => (Number(a.stop) || 999) - (Number(b.stop) || 999));
@@ -2030,6 +2145,8 @@ function teamCard(team, stops) {
       h("div", { class: "row" },
         h("b", { text: (f.stop ? "Stop " + f.stop + " · " : "") + famLabel(f) }), statusBadge(f.status, f),
         isSwing(f) ? null : h("span", { class: "badge b-role", text: "🎁 " + f.gift }),
+        f.day ? h("span", { class: "badge", text: "🗓️ " + f.day }) : null,
+        needsDrop(f) ? h("span", { class: "badge", text: "📦 Quiet drop-off" }) : null,
         f.status === "Available" ? h("span", { class: "badge b-red", text: "🎲 Random delivery" }) : null),
       h("div", { class: "small", style: "margin-top:4px", text: kidsLine(f) }),
       f.santaVisit ? h("div", { class: "small muted", text: "🎅 " + f.santaVisit }) : null,
