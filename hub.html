@@ -2260,6 +2260,44 @@ function pickupEditor(f) {
     } }, "Save");
   return h("div", { class: "row", style: "gap:6px" }, sel, txt, btn);
 }
+// Pick families and email them the pickup details with the link to book a time.
+function pickupEmailer() {
+  const list = S.families.filter(f => (wantsPickup(f) || (f.pickup && f.status === "Adopted"))).sort((a, b) => a.id.localeCompare(b.id));
+  if (!list.length) return null;
+  if (!ui.pickSel) ui.pickSel = new Set(list.filter(f => f.hasEmail && !f.pickupEmailed && !f.pickup).map(f => f.id));
+  const open = !!ui.pickMailOpen;
+  const nSel = list.filter(f => ui.pickSel.has(f.id) && f.hasEmail).length;
+  const head = h("div", { class: "row" },
+    h("h3", { style: "font-size:18px", text: "📧 Email pickup details" }),
+    h("span", { class: "small muted", text: list.filter(f => f.pickupEmailed).length + " of " + list.length + " emailed" }),
+    h("button", { class: "btn sm " + (open ? "ghost" : "gold"), style: "margin-left:auto", onclick: () => { ui.pickMailOpen = !open; render(true); } }, open ? "Close" : "Choose families"));
+  if (!open) return h("div", { class: "card stack" }, head);
+  const rows = list.map(f => {
+    const cb = h("input", { type: "checkbox", disabled: !f.hasEmail, style: "width:18px;height:18px" });
+    cb.checked = f.hasEmail && ui.pickSel.has(f.id);
+    cb.addEventListener("change", () => { cb.checked ? ui.pickSel.add(f.id) : ui.pickSel.delete(f.id); render(true); });
+    return h("label", { class: "row", style: "gap:8px;align-items:center;" + (f.hasEmail ? "" : "opacity:.55") }, cb,
+      h("b", { text: f.id, style: "min-width:60px" }),
+      h("span", { class: "small", text: (f.parent ? firstName(f.parent) + " · " : "") + (f.town || "") }),
+      f.pickup ? h("span", { class: "badge", text: "🗓️ " + slotLabel(f.pickup) }) : null,
+      f.pickupEmailed ? h("span", { class: "badge b-adopted", text: "📧 sent " + ago(f.pickupEmailed) }) : null,
+      f.hasEmail ? null : h("span", { class: "badge", text: "no email: call or text" }));
+  });
+  const all = (on) => { list.forEach(f => { if (f.hasEmail) on ? ui.pickSel.add(f.id) : ui.pickSel.delete(f.id); }); render(true); };
+  return h("div", { class: "card stack" }, head,
+    h("p", { class: "small muted", style: "margin:0", text: "Each family gets their own email: the Old Church address, Christmas Eve 11–2 and 4–7, the link to pick a time, and their family number. Replies come back to the hub like other emails. Families already booked get a reminder of their time." }),
+    h("div", { class: "row", style: "gap:6px" },
+      h("button", { class: "chip", onclick: () => all(true) }, "Select all"),
+      h("button", { class: "chip", onclick: () => all(false) }, "Select none"),
+      h("button", { class: "chip", onclick: () => { ui.pickSel = new Set(list.filter(f => f.hasEmail && !f.pickupEmailed && !f.pickup).map(f => f.id)); render(true); } }, "Not emailed or booked yet")),
+    h("div", { class: "stack", style: "gap:4px" }, rows),
+    h("div", { class: "row" },
+      h("button", { class: "btn", disabled: !nSel, onclick: async e => {
+          if (!confirmInline(e.currentTarget, "Send to " + nSel + "?")) return;
+          const ids = list.filter(f => ui.pickSel.has(f.id) && f.hasEmail).map(f => f.id);
+          if (await act(e.currentTarget, "pickup_email", { familyIds: ids })) { ui.pickSel = null; ui.pickMailOpen = false; }
+        } }, "📧 Email " + nSel + " famil" + (nSel === 1 ? "y" : "ies"))));
+}
 function pickupSchedule(laneChips, how) {
   const cfg = S.settings && S.settings.pickup;
   const booked = S.families.filter(f => f.pickup && f.status !== "Removed");
@@ -2279,6 +2317,7 @@ function pickupSchedule(laneChips, how) {
     how, laneChips,
     h("div", { class: "banner" }, "🗓️ Gift pickups: " + (cfg ? cfg.day + " at " + cfg.place : "") + ". Families who asked for a quiet drop-off pick a 15-minute time on their sign-up page (up to " + (cfg ? cfg.perSlot : 3) + " families per time). When a family arrives, find their number below, grab the gifts from their zone, and tap ✅ Picked up."),
     h("div", { class: "card row" }, h("b", { text: booked.length + " booked" }), h("span", { class: "small muted", text: " · " + pickedN + " picked up · " + notYet.length + " haven't picked a time" })),
+    me.isAdopt ? pickupEmailer() : null,
     cfg ? h("div", { class: "card stack" }, cfg.slots.map((sl, i) => {
       const list = bySlot[sl] || [];
       const gap = i > 0 && +sl.slice(0, 2) - +cfg.slots[i - 1].slice(0, 2) > 1;
