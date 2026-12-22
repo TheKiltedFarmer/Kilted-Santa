@@ -905,7 +905,12 @@ function shareCard() {
       h("p", { class: "small muted", style: "margin:0", text: "Put up a Facebook post (on the Kilted Santa page), paste its link here, and every ELF sees it at the top of Home with a Share button. Add the text too, so people can copy it to Instagram or their own page." }),
       me.isAdopt ? h("label", { class: "f" }, "Link to the post", h("input", { type: "url", name: "url", value: x ? x.url : "", placeholder: "https://www.facebook.com/…" }))
         : h("p", { class: "small", style: "margin:0", text: "Fix the text everyone copies and shares (a missed sponsor, a name, a typo). If the Facebook post itself needs the change too, add a note below so the person who posted it can update it." }),
-      h("label", { class: "f" }, "Post text (optional)", h("textarea", { name: "text", rows: 4, maxlength: 2000, value: x ? x.text : "" })),
+      (() => {   // room for a full Facebook post, with a live count
+        const cnt = h("span", { class: "tiny muted" });
+        const ta = h("textarea", { name: "text", rows: 10, maxlength: 8000, value: x ? x.text : "", oninput: () => { cnt.textContent = ta.value.length.toLocaleString() + " / 8,000"; } });
+        cnt.textContent = (x && x.text ? x.text.length : 0).toLocaleString() + " / 8,000";
+        return h("label", { class: "f" }, h("span", null, "Post text (optional) ", cnt), ta);
+      })(),
       h("div", { class: "row" }, h("button", { class: "btn", type: "submit" }, x ? "Save" : "Put it up"),
         h("button", { class: "btn ghost", type: "button", onclick: () => { ui.shareEdit = false; render(true); } }, "Cancel"),
         x && me.isAdopt ? h("button", { class: "btn ghost", type: "button", style: "margin-left:auto", onclick: async e => { if (confirmInline(e.currentTarget, "Take it down?") && await act(e.currentTarget, "share_set", { text: "", url: "" })) { ui.shareEdit = false; render(true); } } }, "Take it down") : null));
@@ -1602,6 +1607,7 @@ function famCard(f) {
       h("div", { class: "grow" },
         h("div", { class: "row" }, h("h3", { text: famLabel(f) }), statusBadge(f.status, f),
           !isSwing(f) && f.status !== "Pending review" && f.status !== "Available" && f.status !== "Delivered" ? h("span", { class: "badge b-role", text: "🎁 " + f.gift }) : null,
+          spotBadge(f),
           f.inArea && f.inArea !== "Yes" ? h("span", { class: "badge b-red", text: "Outside area" }) : null,
           f.flag ? h("span", { class: "badge b-red", text: "⚠️ Flagged" }) : null,
           me.isAdopt && awaitingReply(f) ? h("span", { class: "badge b-red", text: "💬 Adopter wrote" }) : null,
@@ -1664,9 +1670,10 @@ function famBody(f) {
       !f.onHold && ui.holdFor !== f.id ? h("button", { class: "btn ghost sm", onclick: () => { ui.holdFor = f.id; render(true); } }, "⏸ Put this family on hold") : null));
     if (ui.holdFor === f.id && !f.onHold) body.append(holdForm(f));
     if ((f.photos || []).length) body.append(h("div", { class: "block" }, h("h4", null, "📸 Christmas photos from the family"),
-      h("p", { class: "tiny muted", style: "margin:0 0 6px", text: "Sent from their sign-up page. Never post these or share them outside the crew and the family's adopter." }),
+      h("p", { class: "tiny muted", style: "margin:0 0 6px", text: "Sent from their sign-up page. Only photos marked 📣 may be used to promote the project, and never with the family's name, address or number. Keep the rest inside the crew." }),
       h("div", { class: "stack", style: "gap:6px" }, f.photos.map(p => h("div", { class: "row", style: "align-items:center" },
         h("button", { class: "btn ghost sm", onclick: e => viewXmasPhoto(e.currentTarget, f.id, p) }, "📸 View"),
+        p.promote ? h("span", { class: "badge b-adopted", text: "📣 OK to use for promoting" }) : h("span", { class: "badge", text: "🔒 Private" }),
         h("span", { class: "small", text: new Date(p.when).toLocaleDateString(undefined, { month: "short", day: "numeric" }) + (p.shared ? " · sent to their adopter" : " · crew only") + (p.note ? " · “" + p.note + "”" : "") }))))));
     if (f.inArea && f.inArea !== "Yes") body.append(h("div", { class: "banner", text: "⚠️ ZIP " + (f.zip || "") + " is outside " + S.serviceArea + ". Make sure a Santa team can reach them before approving." }));
   }
@@ -1687,7 +1694,8 @@ function famBody(f) {
       const cur = S.giftSteps.indexOf(f.gift);
       return h("button", { class: "step" + (i < cur ? " done" : "") + (i === cur ? " now" : ""), onclick: e => { if (s !== f.gift) act(e.currentTarget, "fam_gift", { familyId: f.id, step: s }); } }, s);
     })),
-    f.adopter ? h("div", { class: "small", style: "margin-top:8px" }, "Adopted by ", h("b", null, f.adopter), f.connection ? " · " + f.connection : "", f.giftPlan ? " · " + f.giftPlan : "") : null));
+    f.adopter ? h("div", { class: "small", style: "margin-top:8px" }, "Adopted by ", h("b", null, f.adopter), f.connection ? " · " + f.connection : "", f.giftPlan ? " · " + f.giftPlan : "") : null,
+    isSwing(f) ? null : spotEditor(f)));
 
   // Private details
   if (f.private) {
@@ -1941,8 +1949,10 @@ function viewRoutes() {
     h("button", { class: "chip", "aria-pressed": String(lane === "quiet"), onclick: () => { ui.routeLane = "quiet"; render(true); } },
       "📦 Quiet drop-offs (" + quiet.filter(f => f.status !== "Delivered").length + " to go)"),
     h("button", { class: "chip", "aria-pressed": String(lane === "adopter"), onclick: () => { ui.routeLane = "adopter"; render(true); } },
-      "🎁 Adopter deliveries (" + adopterDel.filter(f => f.status !== "Delivered").length + " to go)"));
+      "🎁 Adopter deliveries (" + adopterDel.filter(f => f.status !== "Delivered").length + " to go)"),
+    h("button", { class: "chip", "aria-pressed": String(lane === "map"), onclick: () => { ui.routeLane = "map"; render(true); } }, "📍 Gift map"));
   const how = routeHowTo(quiet);
+  if (lane === "map") return giftMap(laneChips, how);
   if (lane === "adopter") return adopterDeliveries(adopterDel, h("div", { class: "stack" }, how, laneChips));
   if (lane === "quiet") return quietDropoffs(quiet, laneChips, how);
   const teams = teamNames().filter(t => !isRun(t));
@@ -2023,7 +2033,7 @@ function adopterDeliveries(list, laneChips) {
     h("div", { class: "grow" },
       h("a", { href: "#", style: "font-weight:800", onclick: e => { e.preventDefault(); goFamily(f.id); } }, famLabel(f)),
       h("div", { class: "small", text: kidsLine(f) + (f.town ? " · " + f.town : "") }),
-      h("div", { class: "small", text: (f.adopter ? "Adopter: " + f.adopter + " · " : "") + step(f) })),
+      h("div", { class: "small", text: (f.adopter ? "Adopter: " + f.adopter + " · " : "") + step(f) + (/^[1-6]$/.test(f.giftSpot || "") ? " · 📍 " + zoneName(f.giftSpot) : "") })),
     h("div", { class: "row", style: "flex:none" },
       me.isAdopt && f.status !== "Delivered" ? h("button", { class: "btn ghost sm", onclick: e => { if (confirmInline(e.currentTarget, "Delivered?")) act(e.currentTarget, "fam_status", { familyId: f.id, status: "Delivered" }); } }, "✅ Mark delivered") : null,
       me.isAdopt && f.adopterPhone ? telLinks(f.adopterPhone, "") : null));
@@ -2155,6 +2165,66 @@ function unassignedList(title, list, note) {
       me.isAdopt ? h("div", { style: "margin-top:8px" }, routeEditor(f))
         : me.team && f.status === "Adopted" ? h("div", { style: "margin-top:8px" }, claimRow(f, "🛷 " + me.team + " takes this")) : null))));
 }
+/* ---------- where the gifts are ----------
+   At the Old Church the gifts sit all over the building. Whoever sets a family's gifts down
+   types where ("Foyer", "Sanctuary, left pews"), so whoever picks them up walks straight to them. */
+const zoneName = n => { const l = ((S.settings && S.settings.giftZones) || [])[Number(n) - 1]; return "Zone " + n + (l ? ": " + l : ""); };
+const ZONE_COLORS = ["#fde2e2", "#dff3e4", "#e0ecff", "#fff1c9", "#efe2fb", "#ffe4cc"];
+const spotBadge = f => /^[1-6]$/.test(f.giftSpot || "") ? h("span", { class: "badge", style: "background:" + ZONE_COLORS[f.giftSpot - 1] + ";color:#333", text: "📍 " + zoneName(f.giftSpot) }) : null;
+// Six zones: tap one to say where this family's gifts are; tap it again to clear.
+function spotEditor(f) {
+  const cur = f.giftSpot || "";
+  return h("div", { class: "stack", style: "gap:6px;margin-top:10px" },
+    h("div", { class: "small", style: "font-weight:700" }, "📍 Where are the gifts? ", h("span", { class: cur ? "" : "muted", style: "font-weight:400", text: cur ? zoneName(cur) : "Tap a zone" })),
+    h("div", { class: "row", style: "gap:6px" }, [1, 2, 3, 4, 5, 6].map(n => h("button", { class: "chip", type: "button", "aria-pressed": String(String(n) === cur),
+      style: "background:" + ZONE_COLORS[n - 1] + (String(n) === cur ? ";outline:3px solid var(--green);font-weight:800" : ""),
+      onclick: e => act(e.currentTarget, "fam_giftspot", { familyId: f.id, zone: String(n) === cur ? "" : String(n) }) }, zoneName(n)))));
+}
+function zoneLabels() {
+  const z = ((S.settings && S.settings.giftZones) || []).slice(0, 6); while (z.length < 6) z.push("");
+  const inputs = z.map((v, i) => h("input", { type: "text", maxlength: 40, value: v, placeholder: ["Foyer", "Sanctuary left", "Sanctuary right", "Stage", "Back room", "Hallway"][i], style: "flex:1 1 140px;width:auto" }));
+  const form = h("form", { class: "card stack", "data-draft": "zones", onsubmit: async e => {
+      e.preventDefault(); if (await act($("button[type=submit]", form), "zones_set", { names: inputs.map(i => i.value.trim()) })) { ui.zoneEdit = false; render(true); }
+    } },
+    h("h3", { style: "font-size:18px", text: "✏️ Label the 6 zones" }),
+    h("p", { class: "small muted", style: "margin:0", text: "Name each zone for a spot in the building. Families stay in their zone if you rename it." }),
+    inputs.map((inp, i) => h("label", { class: "row", style: "gap:8px" }, h("span", { class: "badge", style: "background:" + ZONE_COLORS[i] + ";color:#333;min-width:64px", text: "Zone " + (i + 1) }), inp)),
+    h("div", { class: "row" }, h("button", { class: "btn", type: "submit" }, "Save labels"), h("button", { class: "btn ghost", type: "button", onclick: () => { ui.zoneEdit = false; render(true); } }, "Cancel")));
+  return form;
+}
+// Routes → 📍 Gift map: every spot in the building and whose gifts are there.
+function giftMap(laneChips, how) {
+  const live = S.families.filter(f => !isSwing(f) && ["Adopted", "Delivered"].includes(f.status));
+  const groups = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
+  live.filter(f => /^[1-6]$/.test(f.giftSpot || "")).forEach(f => groups[f.giftSpot].push(f));
+  const notPlaced = live.filter(f => !/^[1-6]$/.test(f.giftSpot || "") && f.status !== "Delivered" && giftReady(f) && !f.handedOff);
+  const q = (ui.spotFind || "").trim().toLowerCase().replace(/^#?(ks-?)?/, "");
+  const found = q ? live.filter(f => f.id.toLowerCase().replace(/^ks-?/, "").replace(/^0+/, "") === q.replace(/^0+/, "")) : [];
+  const who = f => {
+    const left = f.status !== "Delivered";
+    return h("button", { class: "chip", style: left ? "" : "opacity:.5;text-decoration:line-through", title: left ? "" : "Delivered", onclick: () => goFamily(f.id) },
+      f.id + (f.delivery === "Adopter" || f.handedOff ? " 🎁" : needsDrop(f) ? " 📦" : " 🎅"));
+  };
+  const finder = h("input", { type: "search", placeholder: "Family # (like 12 or KS-012)", value: ui.spotFind || "", style: "flex:1 1 160px;width:auto",
+    oninput: e => { ui.spotFind = e.target.value; clearTimeout(giftMap.t); giftMap.t = setTimeout(() => { render(true); const el = $("#spot-find"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 250); } });
+  finder.id = "spot-find";
+  return h("div", { class: "stack" },
+    h("div", { class: "section-title", style: "margin-top:0" }, h("h2", null, "Delivery routes")),
+    how, laneChips,
+    h("div", { class: "banner" }, "📍 Where every family's gifts are sitting at " + pickupSpot() + ", in 6 zones. When you set a family's gifts down, open the family and tap their zone. Then anyone picking up walks straight to them. 🎅 Santa visit · 📦 quiet drop-off · 🎁 adopter or family picks up · crossed out = delivered."),
+    ui.zoneEdit ? zoneLabels() : h("div", { class: "row" }, h("button", { class: "btn ghost sm", onclick: () => { ui.zoneEdit = true; render(true); } }, "✏️ Label the zones")),
+    h("div", { class: "card stack" }, h("h3", { style: "font-size:18px", text: "🔍 Find a family's gifts" }), h("div", { class: "row" }, finder),
+      q ? (found.length ? found.map(f => h("div", { style: "font-size:20px;font-weight:800", text: f.id + ": " + (/^[1-6]$/.test(f.giftSpot || "") ? "📍 " + zoneName(f.giftSpot) : "no zone set yet (gifts: " + f.gift + ")") }))
+        : h("div", { class: "small muted", text: "No adopted family with that number." })) : null),
+    h("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px" }, [1, 2, 3, 4, 5, 6].map(z => h("div", { class: "card stack", style: "border-top:8px solid " + ZONE_COLORS[z - 1] },
+      h("h3", { style: "font-size:18px", text: "📍 " + zoneName(z) }),
+      h("div", { class: "tiny muted", text: groups[z].filter(f => f.status !== "Delivered").length + " to go" + (groups[z].some(f => f.status === "Delivered") ? " · " + groups[z].filter(f => f.status === "Delivered").length + " delivered" : "") }),
+      groups[z].length ? h("div", { class: "row", style: "gap:6px" }, groups[z].sort((a, b) => a.id.localeCompare(b.id)).map(who)) : h("div", { class: "small muted", text: "Empty" })))),
+    notPlaced.length ? h("div", { class: "card stack" },
+      h("h3", { style: "font-size:18px", text: "❓ Wrapped, but no zone set (" + notPlaced.length + ")" }),
+      h("p", { class: "small muted", style: "margin:0", text: "Tap a family, then tap the zone their gifts are in." }),
+      h("div", { class: "row", style: "gap:6px" }, notPlaced.sort((a, b) => a.id.localeCompare(b.id)).map(who))) : null);
+}
 /* ---------- who delivers what ---------- */
 // Quiet drop-off: an adopted family the crew delivers, who said no to a Santa visit. Any ELF can take these.
 const needsDrop = f => ["Adopted", "Delivered"].includes(f.status) && f.delivery !== "Adopter" && !f.handedOff && !isSwing(f) && !/^yes/i.test(f.santaVisit || "");
@@ -2206,7 +2276,7 @@ function routeHowTo(quiet) {
         ? "Santa visits go to Santa teams like yours. Quiet drop-offs (no Santa needed) are open to anyone, and a Santa can grab them too."
         : "Quiet drop-offs need no Santa: any ELF with a car can take one. Santa visits go to the Santa teams."),
       h("li", null, h("b", null, "Pick a day. "), "Deliveries can happen any day up to Christmas Eve. Pick the day you'll go."),
-      h("li", null, h("b", null, "Grab the gifts "), "at " + pickupSpot() + ". Every gift has its family number on it (like KS-012)."),
+      h("li", null, h("b", null, "Grab the gifts "), "at " + pickupSpot() + ". Every gift has its family number on it (like KS-012), and the 📍 Gift map tab shows which of the 6 zones each family's gifts are in."),
       h("li", null, h("b", null, "Drive it. "), "Use 🧭 Open route in Google Maps, or Directions on each stop. Call or text the family if the notes say to."),
       h("li", null, h("b", null, "Tap Delivered "), "at each stop, so the whole crew knows it's done.")),
     h("div", { class: "row" },
@@ -2222,7 +2292,7 @@ function quietDropoffs(quiet, laneChips, how) {
   const kidsN = f => plural((f.kids || []).length, "kid", "kids");
   const mapsUrl = f => "https://maps.google.com/?q=" + encodeURIComponent(f.address + ", " + f.town + " MI " + (f.zip || ""));
   const myStop = f => h("div", { class: "block" },
-    h("div", { class: "row" }, h("b", { text: famLabel(f) }), statusBadge(f.status, f), h("span", { class: "badge b-role", text: "🎁 " + f.gift }),
+    h("div", { class: "row" }, h("b", { text: famLabel(f) }), statusBadge(f.status, f), h("span", { class: "badge b-role", text: "🎁 " + f.gift }), spotBadge(f),
       f.day ? h("span", { class: "badge", text: "🗓️ " + f.day }) : null),
     h("div", { class: "small", style: "margin-top:4px", text: kidsLine(f) }),
     f.address ? h("div", { class: "small", style: "margin-top:4px" }, "📍 " + f.address + ", " + f.town + " ", h("a", { href: mapsUrl(f), target: "_blank", rel: "noopener" }, "Directions"))
@@ -2237,7 +2307,7 @@ function quietDropoffs(quiet, laneChips, how) {
   const grabRow = f => h("div", { class: "help-item", style: "flex-wrap:wrap" },
     h("div", { class: "grow" },
       h("b", { text: famLabel(f) }), h("span", { class: "small muted", text: "  " + (f.town || "") + " · " + kidsN(f) }),
-      h("div", { class: "tiny", text: giftReady(f) ? "🎀 Gifts wrapped & ready to go" : "⏳ Gifts not wrapped yet (" + f.gift + "). You can still claim it for a later day." })),
+      h("div", { class: "tiny", text: (giftReady(f) ? "🎀 Gifts wrapped & ready to go" : "⏳ Gifts not wrapped yet (" + f.gift + "). You can still claim it for a later day.") + (/^[1-6]$/.test(f.giftSpot || "") ? " · 📍 " + zoneName(f.giftSpot) : "") })),
     claimRow(f, "I'll deliver this"),
     me.isAdopt ? h("button", { class: "linkish small", onclick: () => goFamily(f.id) }, "Open") : null);
   const routeBtn = mine.filter(f => f.status !== "Delivered" && f.address);
@@ -2273,6 +2343,7 @@ function teamCard(team, stops) {
       h("div", { class: "row" },
         h("b", { text: (f.stop ? "Stop " + f.stop + " · " : "") + famLabel(f) }), statusBadge(f.status, f),
         isSwing(f) ? null : h("span", { class: "badge b-role", text: "🎁 " + f.gift }),
+        spotBadge(f),
         f.day ? h("span", { class: "badge", text: "🗓️ " + f.day }) : null,
         needsDrop(f) ? h("span", { class: "badge", text: "📦 Quiet drop-off" }) : null,
         f.status === "Available" ? h("span", { class: "badge b-red", text: "🎲 Random delivery" }) : null),
@@ -2826,12 +2897,27 @@ function storyPost(f) {
   lines.push("", "Could you be their Christmas angel? Adopt Family " + f.id + " here:", adoptLink(f.id), "", "#KiltedSantaProject #KiltedSanta");
   return lines.join("\n");
 }
+// Christmas photos families said we may use to promote the project (Adoption ELVES and Leads see photos).
+function promoPhotos() {
+  if (!me.isAdopt) return null;
+  const pics = [];
+  S.families.forEach(f => (f.photos || []).forEach(p => { if (p.promote) pics.push({ f, p }); }));
+  if (!pics.length) return null;
+  pics.sort((a, b) => String(b.p.when).localeCompare(String(a.p.when)));
+  return h("div", { class: "card stack" },
+    h("h3", { style: "font-size:19px", text: "📣 Christmas photos families said we can use (" + pics.length + ")" }),
+    h("p", { class: "small muted", style: "margin:0", text: "These families opted in to help promote the project in future years. Never include their name, address or family number, and check the photo for house numbers or street signs before posting. A family can change their mind; if the badge disappears, take the photo down." }),
+    h("div", { class: "stack", style: "gap:6px" }, pics.map(({ f, p }) => h("div", { class: "row", style: "align-items:center" },
+      h("button", { class: "btn ghost sm", onclick: e => viewXmasPhoto(e.currentTarget, f.id, p) }, "📸 View"),
+      h("span", { class: "small", text: new Date(p.when).toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " · " + f.id + (p.note ? " · “" + p.note + "”" : "") })))));
+}
 function viewStories() {
   const ok = S.families.filter(f => !isSwing(f) && /^(Yes|Story only)/.test(f.share) && f.status !== "Pending review" && f.status !== "Not listed");
   const list = ui.storiesAll ? ok : ok.filter(f => f.status === "Available");
   return h("div", { class: "stack" },
     h("div", { class: "section-title", style: "margin-top:0" }, h("h2", null, "Story posts")),
     gfmCard(false),
+    promoPhotos(),
     h("div", { class: "banner" }, "Ready to copy and post. These only include families who said yes, with kids' first names and ages, never photos, last names or addresses. Each post links straight to that family's Adopt page."),
     h("div", { class: "chips" },
       h("button", { class: "chip", "aria-pressed": String(!ui.storiesAll), onclick: () => { ui.storiesAll = false; render(); } }, "Still need an adopter (" + ok.filter(f => f.status === "Available").length + ")"),

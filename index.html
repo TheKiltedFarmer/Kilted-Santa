@@ -1459,8 +1459,8 @@ function mePhotos(res) {
   const card = el("div", "card");
   card.append(el("h3", null, "📸 Share a Christmas photo"));
   card.append(el("p", "hint", res.hasAdopter
-    ? "Snap a picture of Christmas morning, the kids with their gifts, or a thank-you sign, and send it to the person who adopted your family. It goes only to your adopter and our crew. We never post it anywhere."
-    : "Snap a picture of Christmas morning and send it to our crew. We never post it anywhere."));
+    ? "Snap a picture of Christmas morning, the kids with their gifts, or a thank-you sign, and send it to the person who adopted your family. It goes to your adopter and our crew. We never post it unless you say it's OK below."
+    : "Snap a picture of Christmas morning and send it to our crew. We never post it unless you say it's OK below."));
   const form = document.createElement("form"); form.noValidate = true;
   let photo = null;
   const lab = el("label", "drop"); const inp = document.createElement("input"); inp.type = "file"; inp.accept = "image/*";
@@ -1483,6 +1483,11 @@ function mePhotos(res) {
     shareBox = document.createElement("input"); shareBox.type = "checkbox"; shareBox.checked = true; shareBox.style.cssText = "width:18px;height:18px";
     sl.append(shareBox, document.createTextNode("Send it to our adopter")); form.append(sl);
   }
+  // Opt-in, never checked for them: OK to use this photo to help the project reach more families.
+  const pl = el("label", "row small"); pl.style.cssText = "display:flex;gap:8px;align-items:flex-start;margin-top:8px";
+  const promoteBox = document.createElement("input"); promoteBox.type = "checkbox"; promoteBox.checked = false; promoteBox.style.cssText = "width:18px;height:18px;flex:none;margin-top:2px";
+  pl.append(promoteBox, el("span", null, "📣 It's OK for the Kilted Santa Project to use this photo to help more families in future years (like on Facebook or a flyer). We'll never share your name, address or family number, and you can change your mind any time."));
+  form.append(pl);
   const btn = el("button", "btn", "Send photo"); btn.type = "submit";
   const actions = el("div", "actions"); actions.style.marginTop = "12px"; actions.append(btn);
   const msg = el("div", "msg err"); msg.setAttribute("role", "alert");
@@ -1492,7 +1497,7 @@ function mePhotos(res) {
     if (!photo) { msg.textContent = "Choose a photo first."; msg.classList.add("show"); return; }
     btn.disabled = true; btn.textContent = "Sending…";
     try {
-      const r = await meCall({ type: "family_photo", photo, note: ta.value.trim(), share: shareBox ? shareBox.checked : false });
+      const r = await meCall({ type: "family_photo", photo, note: ta.value.trim(), share: shareBox ? shareBox.checked : false, promote: promoteBox.checked });
       if (!r || !r.ok) { msg.textContent = (r && r.error) || "Something went wrong. Please try again."; msg.classList.add("show"); return; }
       meDraw(r, r.msg);
     } catch (err) { msg.textContent = "We couldn't send that. Check your connection and try again."; msg.classList.add("show"); }
@@ -1504,7 +1509,13 @@ function mePhotos(res) {
     list.append(el("p", "hint", "You've shared " + res.photos.length + " photo" + (res.photos.length === 1 ? "" : "s") + ":"));
     res.photos.forEach(p => {
       const row = el("p", "small");
-      row.append(document.createTextNode("📸 " + new Date(p.when).toLocaleDateString(undefined, { month: "short", day: "numeric" }) + (p.shared ? " · sent to your adopter" : " · crew only") + (p.note ? " · “" + p.note + "”" : "") + "  "));
+      row.append(document.createTextNode("📸 " + new Date(p.when).toLocaleDateString(undefined, { month: "short", day: "numeric" }) + (p.shared ? " · sent to your adopter" : " · crew only") + (p.promote ? " · 📣 OK to use for promoting" : "") + (p.note ? " · “" + p.note + "”" : "") + "  "));
+      const pr = el("button", "btn ghost small", p.promote ? "Don't use it for promoting" : "📣 OK to use for promoting"); pr.type = "button";
+      pr.addEventListener("click", async () => {
+        pr.disabled = true;
+        try { const r = await meCall({ type: "family_photo_promote", photoId: p.id, on: !p.promote }); if (r && r.ok) meDraw(r, r.msg); else pr.disabled = false; } catch (e) { pr.disabled = false; }
+      });
+      row.append(pr, document.createTextNode(" "));
       const rm = el("button", "btn ghost small", "Remove"); rm.type = "button";
       rm.addEventListener("click", async () => {
         if (rm.dataset.sure !== "1") { rm.dataset.sure = "1"; rm.textContent = "Tap again to remove"; return; }
