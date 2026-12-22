@@ -475,7 +475,7 @@ $("#login-form").addEventListener("submit", async e => {
   } finally { btn.disabled = false; btn.textContent = "Open the hub"; }
 });
 function logout(message) {
-  clearCred(); cred = null; memCred = null; me = null; S = null;
+  clearCred(); try { sessionStorage.removeItem(CACHE_KEY); localStorage.removeItem(PLACE_KEY); } catch (e) {} cred = null; memCred = null; me = null; S = null;
   if (qcFab) { qc.open = false; qc.ch = null; qcFab.hidden = true; qcPanel.hidden = true; }
   $("#app").classList.add("hidden"); $("#login").classList.remove("hidden");
   const msg = $("#login-msg");
@@ -487,6 +487,42 @@ $("#refresh-btn").addEventListener("click", () => refresh(true));
 async function refresh(loud) {
   if (!cred && !memCred) return;
   try { await api("state", {}, !loud); if (loud) toast("Up to date ✨"); } catch (e) {}
+}
+/* ---------- stay where you were ----------
+   Phones reload the page when you switch apps (to text a family, check email, open a map).
+   We remember your tab, open families, filters and scroll spot, and keep a copy of the hub
+   for this browser tab only, so you land right back where you were instead of starting over. */
+const PLACE_KEY = "ks-hub-place", CACHE_KEY = "ks-hub-cache";
+function savePlace() {
+  try {
+    localStorage.setItem(PLACE_KEY, JSON.stringify({ t: Date.now(), y: window.scrollY, tab: ui.tab, famFilter: ui.famFilter, famSearch: ui.famSearch,
+      open: [...ui.open], taskFilter: ui.taskFilter, taskArea: ui.taskArea, routeLane: ui.routeLane, chatCh: ui.chatCh }));
+  } catch (e) {}
+}
+function restorePlace() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PLACE_KEY) || "null");
+    if (!p || Date.now() - p.t > 12 * 3600e3) return;
+    ["tab", "famFilter", "famSearch", "taskFilter", "taskArea", "routeLane", "chatCh"].forEach(k => { if (p[k] !== undefined && p[k] !== null) ui[k] = p[k]; });
+    (p.open || []).forEach(id => ui.open.add(id));
+    ui.restoreY = p.y || 0;
+  } catch (e) {}
+}
+function scrollBack() {
+  const y = ui.restoreY; ui.restoreY = 0;
+  if (y) requestAnimationFrame(() => setTimeout(() => window.scrollTo({ top: y }), 30));
+}
+let placeTimer = null;
+window.addEventListener("scroll", () => { clearTimeout(placeTimer); placeTimer = setTimeout(() => { if (S && me) savePlace(); }, 300); }, { passive: true });
+// pagehide fires when the phone switches away; save everything then too.
+window.addEventListener("pagehide", () => { if (S && me) { savePlace(); saveCache(); } });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && S && me) { savePlace(); saveCache(); } });
+function saveCache() { try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ t: Date.now(), S, me })); } catch (e) {} }
+function loadCache() {
+  try {
+    const c = JSON.parse(sessionStorage.getItem(CACHE_KEY) || "null");
+    return c && Date.now() - c.t < 6 * 3600e3 && c.S && c.me ? c : null;
+  } catch (e) { return null; }
 }
 function showApp() {
   $("#login").classList.add("hidden"); $("#app").classList.remove("hidden");
@@ -623,6 +659,7 @@ function render(force) {
   const view = { home: viewHome, chat: viewChat, cheers: viewCheers, tasks: viewTasks, families: viewFamilies, routes: viewRoutes, places: viewPlaces, crew: viewCrew, stories: viewStories, thanks: viewThanks, print: viewPrint }[ui.tab]();
   $("#view").replaceChildren(view);
   restoreDrafts(view);
+  savePlace();
   window.scrollTo({ top: y });
   qcSetup(); if (ui.tab === "chat") qc.open = false; qcDraw();
 }
@@ -3009,10 +3046,18 @@ function viewPrint() {
   const saved = loadCred();
   if (!saved) { $("#login").classList.remove("hidden"); return; }
   cred = saved; memCred = saved;
+  restorePlace();
+  // Coming back from another app or tab? Show the last copy right away (fresh data loads behind it).
+  const cached = loadCache();
+  if (cached) {
+    S = cached.S; me = cached.me; showApp(); scrollBack();
+    try { await api("state", {}, true); } catch (e) {}
+    return;
+  }
   $("#login").classList.remove("hidden");
   const form = $("#login-form"); form.login.value = saved.login;
   const btn = $("button[type=submit]", form); btn.disabled = true; btn.textContent = "Opening the hub…";
-  try { await api("state", {}, true); showApp(); }
+  try { await api("state", {}, true); showApp(); scrollBack(); }
   catch (e) { if (cred) { $("#login-msg").textContent = "We couldn't reach the hub. Check your connection and try again."; $("#login-msg").classList.remove("hidden"); } }
   finally { btn.disabled = false; btn.textContent = "Open the hub"; }
 })();
