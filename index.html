@@ -1443,6 +1443,8 @@ function meDraw(res, savedMsg) {
       });
     }, () => proof ? { proof } : "Add a picture or PDF first.", "Send it"));
   }
+  // 4b. Gift pickup time (families picking up at the church instead of a Santa visit)
+  if (res.pickup) parts.push(mePickup(res));
   // 5. Christmas photos (once they're adopted)
   if (res.canSharePhotos) parts.push(mePhotos(res));
   // 6. Messages
@@ -1454,6 +1456,50 @@ function meDraw(res, savedMsg) {
   out.replaceChildren(...parts);
   const signup = $("#f-family"); if (signup) signup.hidden = true;   // so nobody signs up twice by accident
   if (savedMsg) st.scrollIntoView({ block: "start", behavior: "smooth" });
+}
+// Pick a 15-minute pickup time at the Old Church. Full times are greyed out.
+function mePickup(res) {
+  const p = res.pickup, card = el("div", "card");
+  card.id = "me-pickup";
+  card.append(el("h3", null, "🎁 Pick up your gifts"));
+  if (p.done) { card.append(el("p", null, "Your gifts are picked up. Merry Christmas! 🎄")); return card; }
+  const where = el("p"); where.append(el("b", null, p.day), document.createElement("br"), "📍 " + p.place);
+  card.append(where);
+  if (p.mine) {
+    const ok = el("div", "ok"); ok.style.cssText = "background:#e8f5ec;border:2px solid #2e7d4f;border-radius:12px;padding:12px;margin:8px 0;font-weight:700";
+    ok.textContent = p.special ? "✅ Your pickup: " + p.mineLabel : "✅ You're booked for " + p.mineLabel + ". Please come within 15 minutes of that time.";
+    card.append(ok);
+    card.append(el("p", "hint", "When you come, tell the ELF your family number: " + res.id + ". Bring a bag or two and room in your car! Someone else picking up for you? Send us their name in a message below."));
+  } else {
+    card.append(el("p", "hint", "Your gifts are wrapped and waiting at the church. Tap a time that works for you. Times that are full are greyed out."));
+  }
+  const grid = el("div"); grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;margin-top:8px";
+  let lastHour = null;
+  p.slots.forEach(sl => {
+    const b = el("button", "btn " + (sl.slot === p.mine ? "" : "ghost") + " small", sl.label); b.type = "button";
+    if (sl.full) { b.disabled = true; b.title = "Full"; b.style.opacity = ".35"; }
+    if (sl.slot === p.mine) b.style.fontWeight = "800";
+    b.addEventListener("click", async () => {
+      if (sl.slot === p.mine) return;
+      grid.querySelectorAll("button").forEach(x => x.disabled = true);
+      try { const r = await meCall({ type: "family_pickup", slot: sl.slot }); if (r && r.ok) meDraw(r, r.msg); else { alert((r && r.error) || "That didn't work. Please try again."); meDraw(res); } }
+      catch (e) { meDraw(res); }
+    });
+    const hour = sl.slot.slice(0, 2);
+    if (lastHour !== null && +hour - +lastHour > 1) { const gap = el("div", "hint", "· · ·"); gap.style.cssText = "grid-column:1/-1;text-align:center"; grid.append(gap); }
+    lastHour = hour;
+    grid.append(b);
+  });
+  card.append(grid);
+  const foot = el("p", "hint"); foot.style.marginTop = "10px";
+  foot.append("None of these times work? Send us a message below and we'll set up a special time. ");
+  if (p.mine) {
+    const c = el("button", "btn ghost small", "Cancel my time"); c.type = "button";
+    c.addEventListener("click", async () => { c.disabled = true; try { const r = await meCall({ type: "family_pickup", slot: "" }); if (r && r.ok) meDraw(r, r.msg); else c.disabled = false; } catch (e) { c.disabled = false; } });
+    foot.append(c);
+  }
+  card.append(foot);
+  return card;
 }
 function mePhotos(res) {
   const card = el("div", "card");

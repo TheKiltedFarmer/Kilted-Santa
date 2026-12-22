@@ -1608,6 +1608,7 @@ function famCard(f) {
         h("div", { class: "row" }, h("h3", { text: famLabel(f) }), statusBadge(f.status, f),
           !isSwing(f) && f.status !== "Pending review" && f.status !== "Available" && f.status !== "Delivered" ? h("span", { class: "badge b-role", text: "🎁 " + f.gift }) : null,
           spotBadge(f),
+          f.pickup ? h("span", { class: "badge", text: "🗓️ " + slotLabel(f.pickup) }) : null,
           f.inArea && f.inArea !== "Yes" ? h("span", { class: "badge b-red", text: "Outside area" }) : null,
           f.flag ? h("span", { class: "badge b-red", text: "⚠️ Flagged" }) : null,
           me.isAdopt && awaitingReply(f) ? h("span", { class: "badge b-red", text: "💬 Adopter wrote" }) : null,
@@ -1695,7 +1696,10 @@ function famBody(f) {
       return h("button", { class: "step" + (i < cur ? " done" : "") + (i === cur ? " now" : ""), onclick: e => { if (s !== f.gift) act(e.currentTarget, "fam_gift", { familyId: f.id, step: s }); } }, s);
     })),
     f.adopter ? h("div", { class: "small", style: "margin-top:8px" }, "Adopted by ", h("b", null, f.adopter), f.connection ? " · " + f.connection : "", f.giftPlan ? " · " + f.giftPlan : "") : null,
-    isSwing(f) ? null : spotEditor(f)));
+    isSwing(f) ? null : spotEditor(f),
+    f.pickup || (me.isAdopt && wantsPickup(f)) ? h("div", { class: "stack", style: "gap:6px;margin-top:10px" },
+      h("div", { class: "small", style: "font-weight:700" }, "🗓️ Gift pickup: ", h("span", { style: "font-weight:400", text: f.pickup ? slotLabel(f.pickup) + (isSlot(f.pickup) && S.settings.pickup ? " · " + S.settings.pickup.day : "") : "no time picked yet" })),
+      me.isAdopt ? pickupEditor(f) : null) : null));
 
   // Private details
   if (f.private) {
@@ -1950,9 +1954,12 @@ function viewRoutes() {
       "📦 Quiet drop-offs (" + quiet.filter(f => f.status !== "Delivered").length + " to go)"),
     h("button", { class: "chip", "aria-pressed": String(lane === "adopter"), onclick: () => { ui.routeLane = "adopter"; render(true); } },
       "🎁 Adopter deliveries (" + adopterDel.filter(f => f.status !== "Delivered").length + " to go)"),
-    h("button", { class: "chip", "aria-pressed": String(lane === "map"), onclick: () => { ui.routeLane = "map"; render(true); } }, "📍 Gift map"));
+    h("button", { class: "chip", "aria-pressed": String(lane === "map"), onclick: () => { ui.routeLane = "map"; render(true); } }, "📍 Gift map"),
+    h("button", { class: "chip", "aria-pressed": String(lane === "pickups"), onclick: () => { ui.routeLane = "pickups"; render(true); } },
+      "🗓️ Pickups (" + S.families.filter(f => f.pickup && f.status !== "Removed").length + " booked)"));
   const how = routeHowTo(quiet);
   if (lane === "map") return giftMap(laneChips, how);
+  if (lane === "pickups") return pickupSchedule(laneChips, how);
   if (lane === "adopter") return adopterDeliveries(adopterDel, h("div", { class: "stack" }, how, laneChips));
   if (lane === "quiet") return quietDropoffs(quiet, laneChips, how);
   const teams = teamNames().filter(t => !isRun(t));
@@ -2224,6 +2231,71 @@ function giftMap(laneChips, how) {
       h("h3", { style: "font-size:18px", text: "❓ Wrapped, but no zone set (" + notPlaced.length + ")" }),
       h("p", { class: "small muted", style: "margin:0", text: "Tap a family, then tap the zone their gifts are in." }),
       h("div", { class: "row", style: "gap:6px" }, notPlaced.sort((a, b) => a.id.localeCompare(b.id)).map(who))) : null);
+}
+/* ---------- gift pickups at the Old Church ----------
+   Families who said no to a Santa visit book a 15-minute time on their sign-up page.
+   Here the crew sees the day's schedule: time, family number, zone, and a ✅ Picked up button. */
+const isSlot = v => /^\d\d:\d\d$/.test(v || "");
+function slotLabel(v) {
+  if (!isSlot(v)) return v || "";
+  const hh = +v.slice(0, 2);
+  return ((hh + 11) % 12 + 1) + ":" + v.slice(3) + " " + (hh >= 12 ? "PM" : "AM");
+}
+const wantsPickup = f => f.status === "Adopted" && needsDrop(f);
+function pickupEditor(f) {
+  const cfg = S.settings && S.settings.pickup; if (!cfg) return null;
+  const cnt = {}; S.families.forEach(x => { if (x.pickup) cnt[x.pickup] = (cnt[x.pickup] || 0) + 1; });
+  const sel = h("select", { style: "width:auto", "aria-label": "Pickup time" },
+    h("option", { value: "" }, "No time yet"),
+    cfg.slots.map(sl => h("option", { value: sl, selected: f.pickup === sl }, slotLabel(sl) + ((cnt[sl] || 0) >= cfg.perSlot && f.pickup !== sl ? " (full)" : ""))),
+    h("option", { value: "__special", selected: !!f.pickup && !isSlot(f.pickup) }, "Special arrangement…"));
+  const txt = h("input", { type: "text", maxlength: 60, placeholder: "e.g. Dec 23 around 8pm", value: f.pickup && !isSlot(f.pickup) ? f.pickup : "", style: "flex:1 1 160px;width:auto" });
+  txt.hidden = sel.value !== "__special";
+  sel.addEventListener("change", () => { txt.hidden = sel.value !== "__special"; if (!txt.hidden) txt.focus(); });
+  let force = false;
+  const btn = h("button", { class: "btn sm", type: "button", onclick: async e => {
+      const v = sel.value === "__special" ? txt.value.trim() : sel.value;
+      const ok = await act(e.currentTarget, "fam_pickup", { familyId: f.id, slot: v, force });
+      if (!ok) force = true;   // second tap books a full slot anyway
+    } }, "Save");
+  return h("div", { class: "row", style: "gap:6px" }, sel, txt, btn);
+}
+function pickupSchedule(laneChips, how) {
+  const cfg = S.settings && S.settings.pickup;
+  const booked = S.families.filter(f => f.pickup && f.status !== "Removed");
+  const bySlot = {}; booked.filter(f => isSlot(f.pickup)).forEach(f => (bySlot[f.pickup] = bySlot[f.pickup] || []).push(f));
+  const special = booked.filter(f => !isSlot(f.pickup));
+  const notYet = S.families.filter(f => wantsPickup(f) && !f.pickup);
+  const pickedN = booked.filter(f => f.status === "Delivered").length;
+  const famRow = f => h("div", { class: "row", style: "gap:6px;align-items:center;" + (f.status === "Delivered" ? "opacity:.55" : "") },
+    h("a", { href: "#", style: "font-weight:800", onclick: e => { e.preventDefault(); goFamily(f.id); } }, f.id),
+    spotBadge(f) || h("span", { class: "badge", text: "📍 no zone yet" }),
+    h("span", { class: "small muted", text: plural((f.kids || []).length, "kid", "kids") + " · 🎁 " + f.gift }),
+    f.status === "Delivered"
+      ? h("span", { class: "small", style: "margin-left:auto" }, "✅ Picked up ", h("button", { class: "linkish tiny", onclick: e => act(e.currentTarget, "fam_gift", { familyId: f.id, step: "Wrapped" }) }, "undo"))
+      : h("button", { class: "btn sm", style: "margin-left:auto", onclick: e => { if (confirmInline(e.currentTarget, "Picked up?")) act(e.currentTarget, "fam_gift", { familyId: f.id, step: "Delivered" }); } }, "✅ Picked up"));
+  return h("div", { class: "stack" },
+    h("div", { class: "section-title", style: "margin-top:0" }, h("h2", null, "Delivery routes")),
+    how, laneChips,
+    h("div", { class: "banner" }, "🗓️ Gift pickups: " + (cfg ? cfg.day + " at " + cfg.place : "") + ". Families who asked for a quiet drop-off pick a 15-minute time on their sign-up page (up to " + (cfg ? cfg.perSlot : 3) + " families per time). When a family arrives, find their number below, grab the gifts from their zone, and tap ✅ Picked up."),
+    h("div", { class: "card row" }, h("b", { text: booked.length + " booked" }), h("span", { class: "small muted", text: " · " + pickedN + " picked up · " + notYet.length + " haven't picked a time" })),
+    cfg ? h("div", { class: "card stack" }, cfg.slots.map((sl, i) => {
+      const list = bySlot[sl] || [];
+      const gap = i > 0 && +sl.slice(0, 2) - +cfg.slots[i - 1].slice(0, 2) > 1;
+      return h("div", null,
+        gap ? h("div", { class: "tiny muted", style: "text-align:center;margin:6px 0", text: "· · · break · · ·" }) : null,
+        h("div", { style: "display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--line)" },
+          h("div", { style: "min-width:78px;font-weight:800", text: slotLabel(sl) }),
+          h("div", { class: "stack", style: "gap:4px;flex:1" }, list.length ? list.map(famRow) : h("span", { class: "tiny muted", text: "open" }))));
+    })) : null,
+    special.length ? h("div", { class: "card stack" }, h("h3", { style: "font-size:18px", text: "⭐ Special arrangements (" + special.length + ")" }),
+      special.map(f => h("div", { class: "stack", style: "gap:2px" }, h("div", { class: "small", style: "font-weight:700", text: "🗓️ " + f.pickup }), famRow(f)))) : null,
+    notYet.length ? h("div", { class: "card stack" },
+      h("h3", { style: "font-size:18px", text: "⏳ Haven't picked a time yet (" + notYet.length + ")" }),
+      h("p", { class: "small muted", style: "margin:0", text: me.isAdopt ? "Send them the pickup email, or book a time for them here if they called or messaged." : "An Adoption ELF will reach out to these families." }),
+      notYet.sort((a, b) => a.id.localeCompare(b.id)).map(f => h("div", { class: "row", style: "gap:8px;align-items:center" },
+        h("a", { href: "#", style: "font-weight:800;min-width:64px", onclick: e => { e.preventDefault(); goFamily(f.id); } }, f.id),
+        me.isAdopt ? pickupEditor(f) : h("span", { class: "small muted", text: f.town || "" })))) : null);
 }
 /* ---------- who delivers what ---------- */
 // Quiet drop-off: an adopted family the crew delivers, who said no to a Santa visit. Any ELF can take these.
