@@ -2090,7 +2090,8 @@ function loadLeaflet() {
 const mapUi = { el: null, map: null, layer: null, fitKey: "" };
 const fullAddr = f => [f.address, f.town, ("MI " + (f.zip || "")).trim()].filter(Boolean).join(", ");
 function routeMapCard(active, teams) {
-  const visible = active.filter(f => f.private && f.address);
+  const visible = active.filter(f => f.private && f.address && (ui.mapShowDone || f.status !== "Delivered"));
+  const doneOnMap = active.filter(f => f.private && f.address && f.status === "Delivered").length;
   if (!visible.length) {
     return me.isAdopt ? null : h("div", { class: "card small muted", text: "🗺️ Once your Santa team has stops, they'll show up here on a map." });
   }
@@ -2128,7 +2129,9 @@ function routeMapCard(active, teams) {
     h("div", { class: "legend" },
       usedTeams.map(t => h("span", null, h("i", { style: "background:" + teamColor(t, teams) }), t)),
       me.isAdopt && hasNone ? h("span", null, h("i", { style: "background:" + NO_ROUTE_COLOR }), "Not on a route yet") : null,
-      h("span", { class: "muted", text: "Numbers are stop order · faded = delivered" })),
+      h("span", { class: "muted", text: "Numbers are stop order" + (ui.mapShowDone ? " · faded = delivered" : "") }),
+      doneOnMap ? h("button", { class: "linkish small", onclick: () => { ui.mapShowDone = !ui.mapShowDone; mapUi.fitKey = ""; render(true); } },
+        ui.mapShowDone ? "Hide delivered" : "✅ " + doneOnMap + " delivered hidden (show)") : null),
     missing.length ? h("div", { class: "small muted", text: "📍 Finding " + missing.length + " address" + (missing.length === 1 ? "" : "es") + " on the map…" }) : null,
     misses.length && me.isAdopt ? h("div", { class: "small", style: "color:var(--red)" },
       "⚠️ Couldn't find on the map: ", misses.map((f, i) => [i ? ", " : "", h("a", { href: "#", onclick: e => { e.preventDefault(); goFamily(f.id); } }, f.id)]),
@@ -2648,7 +2651,8 @@ function routeHowTo(quiet) {
 }
 // Quiet drop-offs: no Santa needed. Any ELF picks one, grabs the gifts, drops them off.
 function quietDropoffs(quiet, laneChips, how) {
-  const mine = quiet.filter(onMine).sort((a, b) => (a.status === "Delivered") - (b.status === "Delivered") || String(a.day).localeCompare(String(b.day)));
+  const mineAll = quiet.filter(onMine), mineDone = mineAll.filter(f => f.status === "Delivered").length;
+  const mine = mineAll.filter(f => ui.showMineDone || f.status !== "Delivered").sort((a, b) => (a.status === "Delivered") - (b.status === "Delivered") || String(a.day).localeCompare(String(b.day)));
   const grabs = quiet.filter(f => !f.team && f.status === "Adopted").sort((a, b) => (giftReady(b) - giftReady(a)) || String(a.town).localeCompare(String(b.town)));
   const others = quiet.filter(f => f.team && !onMine(f)).sort((a, b) => String(a.team).localeCompare(String(b.team)));
   const kidsN = f => plural((f.kids || []).length, "kid", "kids");
@@ -2677,7 +2681,9 @@ function quietDropoffs(quiet, laneChips, how) {
     h("div", { class: "section-title", style: "margin-top:0" }, h("h2", null, "Delivery routes")),
     how, laneChips,
     h("div", { class: "banner" }, "📦 These families asked for a quiet drop-off: no Santa needed, just the gifts at the door (or a pickup they arrange). Any ELF can take them, and Santas can too. You'll see the address as soon as one is yours."),
-    h("div", { class: "section-title" }, h("h2", null, "Your drop-offs (" + mine.length + ")")),
+    h("div", { class: "section-title" }, h("h2", null, "Your drop-offs (" + (mineAll.length - mineDone) + " to go)")),
+    mineDone ? h("button", { class: "linkish small", style: "align-self:flex-start", onclick: () => { ui.showMineDone = !ui.showMineDone; render(true); } },
+      ui.showMineDone ? "Hide the " + mineDone + " delivered" : "✅ " + mineDone + " delivered (tap to show)") : null,
     mine.length ? h("div", { class: "card stack" }, routeBtn.length ? h("div", { class: "row" }, routeLinks(routeBtn)) : null, mine.map(myStop))
       : h("div", { class: "card empty", text: "Nothing yet. Pick one below and it shows up here with the address." }),
     h("div", { class: "section-title" }, h("h2", null, "Up for grabs (" + grabs.length + ")")),
@@ -2688,15 +2694,22 @@ function quietDropoffs(quiet, laneChips, how) {
         h("b", { text: famLabel(f) }), " · " + (f.town || "") + " · " + f.team + (f.day ? " · " + f.day : "") + (f.status === "Delivered" ? " · delivered ✅" : ""),
         me.isAdopt ? h("button", { class: "linkish small", style: "margin-left:6px", onclick: () => goFamily(f.id) }, "Open") : null)))) : null);
 }
-function teamCard(team, stops) {
-  stops.sort((a, b) => (Number(a.stop) || 999) - (Number(b.stop) || 999));
+function teamCard(team, allStops) {
+  allStops.sort((a, b) => (Number(a.stop) || 999) - (Number(b.stop) || 999));
+  // Delivered stops drop off the route (fold into one line) so the next load is easy to see.
+  const doneStops = allStops.filter(f => f.status === "Delivered");
+  ui.showDone = ui.showDone || {};
+  const showDone = !!ui.showDone[team.toLowerCase()];
+  const stops = showDone ? allStops : allStops.filter(f => f.status !== "Delivered");
   const members = S.crew.filter(c => (c.team || "").trim().toLowerCase() === team.toLowerCase() && c.access === "Approved");
   const mineTeam = (me.team || "").trim().toLowerCase() === team.toLowerCase();
-  const done = stops.filter(f => f.status === "Delivered").length;
-  const nSwing = stops.filter(isSwing).length;
+  const done = doneStops.length;
+  const nSwing = allStops.filter(isSwing).length;
   return h("div", { class: "card stack", style: mineTeam ? "border:2px solid var(--green)" : "" },
     h("div", { class: "row" }, h("h3", { style: "font-size:20px", text: "🛷 " + team }), mineTeam ? h("span", { class: "badge b-adopted", text: "Your team" }) : null,
-      h("span", { class: "small muted", style: "margin-left:auto", text: done + " of " + stops.length + " done" + (nSwing ? " · " + nSwing + " swing-by" + (nSwing > 1 ? "s" : "") : "") })),
+      h("span", { class: "small muted", style: "margin-left:auto", text: (allStops.length - done) + " to go · " + done + " delivered" + (nSwing ? " · " + nSwing + " swing-by" + (nSwing > 1 ? "s" : "") : "") })),
+    done ? h("button", { class: "linkish small", style: "align-self:flex-start", onclick: () => { ui.showDone[team.toLowerCase()] = !showDone; render(true); } },
+      showDone ? "Hide the " + done + " delivered" : "✅ " + plural(done, "family", "families") + " delivered (tap to show)") : null,
     h("div", { class: "small" }, h("b", null, "Crew: "), members.length ? members.map(c => firstName(c.name) + (c.wants && /santa/i.test(c.wants) ? " 🎅" : "") + (c.randomOk ? " 🎲" : "")).join(", ") : "nobody yet"),
     stops.some(f => f.address) ? h("div", { class: "row" },
       routeLinks(stops),
@@ -2718,7 +2731,7 @@ function teamCard(team, stops) {
       (mineTeam || me.isAdopt) ? h("div", { style: "margin-top:8px" }, f.status === "Delivered"
         ? h("button", { class: "btn ghost sm", onclick: e => act(e.currentTarget, "fam_delivered", { familyId: f.id, undo: true }) }, "Undo")
         : h("button", { class: "btn red sm", onclick: e => act(e.currentTarget, "fam_delivered", { familyId: f.id }) }, isSwing(f) ? "🎅 Swung by!" : "🎅 Delivered!")) : null))
-      : h("div", { class: "small muted", text: "No stops assigned yet." }));
+      : h("div", { class: "small muted", text: done ? "🎉 All " + done + " delivered! Load the next batch from the map below." : "No stops assigned yet." }));
 }
 
 /* ================= CREW ================= */
