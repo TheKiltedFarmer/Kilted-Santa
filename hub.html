@@ -498,14 +498,14 @@ const PLACE_KEY = "ks-hub-place", CACHE_KEY = "ks-hub-cache";
 function savePlace() {
   try {
     localStorage.setItem(PLACE_KEY, JSON.stringify({ t: Date.now(), y: window.scrollY, tab: ui.tab, famFilter: ui.famFilter, famSearch: ui.famSearch,
-      open: [...ui.open], taskFilter: ui.taskFilter, taskArea: ui.taskArea, routeLane: ui.routeLane, chatCh: ui.chatCh }));
+      open: [...ui.open], taskFilter: ui.taskFilter, taskArea: ui.taskArea, routeLane: ui.routeLane, chatCh: ui.chatCh, mapKind: ui.mapKind }));
   } catch (e) {}
 }
 function restorePlace() {
   try {
     const p = JSON.parse(localStorage.getItem(PLACE_KEY) || "null");
     if (!p || Date.now() - p.t > 12 * 3600e3) return;
-    ["tab", "famFilter", "famSearch", "taskFilter", "taskArea", "routeLane", "chatCh"].forEach(k => { if (p[k] !== undefined && p[k] !== null) ui[k] = p[k]; });
+    ["tab", "famFilter", "famSearch", "taskFilter", "taskArea", "routeLane", "chatCh", "mapKind"].forEach(k => { if (p[k] !== undefined && p[k] !== null) ui[k] = p[k]; });
     (p.open || []).forEach(id => ui.open.add(id));
     ui.restoreY = p.y || 0;
   } catch (e) {}
@@ -2003,7 +2003,7 @@ function viewRoutes() {
     laneChips,
     S.settings && S.settings.giftDeadline ? h("div", { class: "small", style: "font-weight:700", text: "🗓️ Gifts due " + S.settings.deadlineText }) : null,
     me.isLead ? teamSetupCard() : null,
-    routeMapCard(active, ordered),
+    routeMapCard(S.families.filter(f => ["Adopted", "Available", "Swing-by request", "Delivered"].includes(f.status) && f.delivery !== "Adopter" && !f.handedOff), ordered),
     h("div", { class: "banner" }, "🎅 These families asked for a Santa visit, so a Santa team takes them (any day up to Christmas Eve). Families who asked for a quiet drop-off are on the 📦 Quiet drop-offs tab, where any ELF can take them. Each Santa team sees the addresses for its own stops as soon as they're assigned. Swing-bys and families nobody adopted are random stops 🎲: they go on " + S.randomRoute + " unless a Santa has said they're OK with random stops, and none of them are promised."),
     me.isAdopt ? h("div", { class: "row" }, h("button", { class: "btn gold", onclick: addSwingDialog }, "🎅 + Add a swing-by (from Facebook or a call)")) : null,
     h("div", { class: "card" }, selfForm),
@@ -2101,7 +2101,12 @@ function routeMapCard(active, teams) {
     api("map_locate", {}, true).catch(() => {}).finally(() => { ui.locating = false; });
   }
   const filt = ui.mapTeam || "";
-  const shown = visible.filter(f => f.lat !== undefined && (!filt || (filt === "_none" ? !f.team : (f.team || "").toLowerCase() === filt.toLowerCase())));
+  // What kind of stop: a Santa visit, a quiet drop-off, or an available (not adopted) / swing-by random stop.
+  const kindOf = f => f.status === "Available" || isSwing(f) ? "avail" : needsDrop(f) ? "quiet" : "santa";
+  const kind = ui.mapKind || "santa";
+  const kindCount = k => visible.filter(f => kindOf(f) === k && f.status !== "Delivered").length;
+  const shown = visible.filter(f => f.lat !== undefined && (kind === "all" || kindOf(f) === kind)
+    && (!filt || (filt === "_none" ? !f.team : (f.team || "").toLowerCase() === filt.toLowerCase())));
   const misses = visible.filter(f => f.mapMiss);
   const usedTeams = teams.filter(t => visible.some(f => (f.team || "").toLowerCase() === t.toLowerCase()));
   const hasNone = visible.some(f => !f.team);
@@ -2115,6 +2120,9 @@ function routeMapCard(active, teams) {
         opt("", me.isAdopt ? "All stops" : "My team's stops", !filt),
         usedTeams.map(t => opt(t, "🛷 " + t, filt === t)),
         me.isAdopt && hasNone ? opt("_none", "Not on a route yet", filt === "_none") : null)),
+    h("div", { class: "chips" }, [["santa", "🎅 Santa visits"], ["quiet", "📦 Quiet stops"], ["avail", "🎲 Available"], ["all", "All"]].map(([k, label]) =>
+      h("button", { class: "chip", "aria-pressed": String(kind === k), onclick: () => { ui.mapKind = k; mapUi.fitKey = ""; render(true); } },
+        label + (k === "all" ? "" : " (" + kindCount(k) + ")")))),
     mapUi.el,
     h("div", { class: "legend" },
       usedTeams.map(t => h("span", null, h("i", { style: "background:" + teamColor(t, teams) }), t)),
