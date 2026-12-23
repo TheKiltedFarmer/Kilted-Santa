@@ -115,6 +115,8 @@
   @media (max-width: 560px) { .grid2 { grid-template-columns: 1fr; } }
 
   .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  /* Phones: one row of chips you can swipe sideways, instead of three rows stacked up. */
+  @media (max-width: 560px) { .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; -webkit-overflow-scrolling: touch; } .chips::-webkit-scrollbar { display: none; } .chips > * { flex: none; } }
   .chip {
     border: 1.5px solid var(--line); background: var(--surface); border-radius: 999px; padding: 5px 12px;
     font-weight: 700; font-size: 13.5px; cursor: pointer;
@@ -1692,17 +1694,14 @@ function famBody(f) {
 
   // Gift progress
   body.append(h("div", { class: "block" }, h("h4", null, "Gift progress"),
-    h("div", { class: "steps" }, S.giftSteps.map((s, i) => {
-      const cur = S.giftSteps.indexOf(f.gift);
-      return h("button", { class: "step" + (i < cur ? " done" : "") + (i === cur ? " now" : ""), onclick: e => { if (s !== f.gift) act(e.currentTarget, "fam_gift", { familyId: f.id, step: s }); } }, s);
-    })),
+    giftChecklist(f),
     f.adopter ? h("div", { class: "small", style: "margin-top:8px" }, "Adopted by ", h("b", null, f.adopter), f.connection ? " · " + f.connection : "", f.giftPlan ? " · " + f.giftPlan : "") : null,
     isSwing(f) ? null : spotEditor(f),
-    !isSwing(f) && ["Adopted", "Delivered"].includes(f.status) ? h("div", { class: "row", style: "gap:6px;margin-top:8px;align-items:center" },
-      h("span", { class: "small", style: "font-weight:700", text: "🛍️ Bags checked in: " + bagCount(f) }),
-      h("button", { class: "btn ghost sm", onclick: () => go("routes", { routeLane: "checkin", bagFind: f.id }) }, "📥 Check in bags")) : null,
-    f.pickup || (me.isAdopt && wantsPickup(f)) ? h("div", { class: "stack", style: "gap:6px;margin-top:10px" },
-      h("div", { class: "small", style: "font-weight:700" }, "🗓️ Gift pickup: ", h("span", { style: "font-weight:400", text: f.pickup ? slotLabel(f.pickup) + (isSlot(f.pickup) && S.settings.pickup ? " · " + S.settings.pickup.day : "") : "no time picked yet" })),
+    !isSwing(f) && ["Adopted", "Delivered"].includes(f.status) ? h("div", { class: "small", style: "margin-top:6px" },
+      "🛍️ ", h("b", { text: plural(bagCount(f), "bag", "bags") }), " checked in · ",
+      h("a", { href: "#", onclick: e => { e.preventDefault(); go("routes", { routeLane: "checkin", bagFind: f.id }); } }, "check in bags")) : null,
+    f.pickup || (me.isAdopt && wantsPickup(f)) ? h("div", { class: "stack", style: "gap:4px;margin-top:6px" },
+      h("div", { class: "small" }, "🗓️ Pickup: ", h("b", { text: f.pickup ? slotLabel(f.pickup) + (isSlot(f.pickup) && S.settings.pickup ? " · Christmas Eve" : "") : "no time yet" })),
       me.isAdopt ? pickupEditor(f) : null) : null));
 
   // Private details
@@ -2184,14 +2183,33 @@ function unassignedList(title, list, note) {
 const zoneName = n => { const l = ((S.settings && S.settings.giftZones) || [])[Number(n) - 1]; return "Zone " + n + (l ? ": " + l : ""); };
 const ZONE_COLORS = ["#fde2e2", "#dff3e4", "#e0ecff", "#fff1c9", "#efe2fb", "#ffe4cc"];
 const spotBadge = f => /^[1-6]$/.test(f.giftSpot || "") ? h("span", { class: "badge", style: "background:" + ZONE_COLORS[f.giftSpot - 1] + ";color:#333", text: "📍 " + zoneName(f.giftSpot) }) : null;
-// Six zones: tap one to say where this family's gifts are; tap it again to clear.
+// Six zones in one dropdown (it used to be six buttons, too much on a phone).
 function spotEditor(f) {
-  const cur = f.giftSpot || "";
-  return h("div", { class: "stack", style: "gap:6px;margin-top:10px" },
-    h("div", { class: "small", style: "font-weight:700" }, "📍 Where are the gifts? ", h("span", { class: cur ? "" : "muted", style: "font-weight:400", text: cur ? zoneName(cur) : "Tap a zone" })),
-    h("div", { class: "row", style: "gap:6px" }, [1, 2, 3, 4, 5, 6].map(n => h("button", { class: "chip", type: "button", "aria-pressed": String(String(n) === cur),
-      style: "background:" + ZONE_COLORS[n - 1] + (String(n) === cur ? ";outline:3px solid var(--green);font-weight:800" : ""),
-      onclick: e => act(e.currentTarget, "fam_giftspot", { familyId: f.id, zone: String(n) === cur ? "" : String(n) }) }, zoneName(n)))));
+  const cur = /^[1-6]$/.test(f.giftSpot || "") ? f.giftSpot : "";
+  const sel = h("select", { "aria-label": "Gift zone", style: "width:auto;min-width:170px;" + (cur ? "background:" + ZONE_COLORS[cur - 1] : ""),
+    onchange: async e => { const el = e.currentTarget; el.disabled = true; await act(null, "fam_giftspot", { familyId: f.id, zone: el.value }); if (el.isConnected) el.disabled = false; } },
+    h("option", { value: "" }, "— not set —"),
+    [1, 2, 3, 4, 5, 6].map(n => h("option", { value: String(n), selected: String(n) === cur }, zoneName(n))));
+  return h("label", { class: "small row", style: "gap:6px;margin-top:6px;align-items:center" }, h("span", { text: "📍 Zone:" }), sel);
+}
+// Gift progress as a compact checklist: tick how far along it is. Unticking the latest step goes back one.
+function giftChecklist(f) {
+  const steps = S.giftSteps.filter(s => s !== "Not started");
+  const cur = S.giftSteps.indexOf(f.gift);
+  return h("div", { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:2px 10px;margin-top:4px" },
+    steps.map(st => {
+      const i = S.giftSteps.indexOf(st), on = i <= cur;
+      const cb = h("input", { type: "checkbox", style: "width:18px;height:18px;margin:0" });
+      cb.checked = on;
+      cb.addEventListener("change", () => {
+        const to = cb.checked ? st : S.giftSteps[i - 1];
+        if (to === f.gift) return;
+        if (to === "Delivered" && !confirm("Mark Family " + f.id + " delivered?")) { cb.checked = false; return; }
+        cb.disabled = true;
+        act(null, "fam_gift", { familyId: f.id, step: to }).then(r => { if (cb.isConnected) { cb.disabled = false; if (!r) cb.checked = !cb.checked; } });
+      });
+      return h("label", { class: "small", style: "display:flex;gap:6px;align-items:center;padding:3px 0;" + (i === cur ? "font-weight:800" : on ? "" : "color:var(--muted)") }, cb, st);
+    }));
 }
 function zoneLabels() {
   const z = ((S.settings && S.settings.giftZones) || []).slice(0, 6); while (z.length < 6) z.push("");
@@ -2497,8 +2515,15 @@ function routeHowTo(quiet) {
     : mine.length ? "All your stops are done! 🎉 Thank you!"
     : me.team ? "You're on " + me.team + ". No stops on your route yet."
     : "You don't have any deliveries yet.";
+  let hidden = false; try { hidden = localStorage.getItem("ks-how-hidden") === "1"; } catch (e) {}
+  const toggle = () => { try { localStorage.setItem("ks-how-hidden", hidden ? "0" : "1"); } catch (e) {} render(true); };
+  if (hidden) return h("div", { class: "card row", style: "border:2px solid var(--gold);padding:10px 14px" },
+    h("span", { style: "font-weight:800", text: "🧭 " + status }),
+    left.length ? h("button", { class: "btn sm", onclick: () => { ui.routeLane = myQuiet && !(me.team && left.some(f => (f.team || "").toLowerCase() === me.team.toLowerCase())) ? "quiet" : "santa"; render(true); } }, "🛷 My stops") : null,
+    h("button", { class: "linkish small", style: "margin-left:auto", onclick: toggle }, "How it works ▸"));
   return h("div", { class: "card stack", style: "border:2px solid var(--gold)" },
-    h("h3", { style: "font-size:19px", text: "🧭 How deliveries work" }),
+    h("div", { class: "row" }, h("h3", { style: "font-size:19px", text: "🧭 How deliveries work" }),
+      h("button", { class: "linkish small", style: "margin-left:auto", onclick: toggle }, "Hide ▴")),
     h("div", { style: "font-weight:800", text: status }),
     h("ol", { class: "small", style: "margin:0;padding-left:20px;display:grid;gap:4px" },
       h("li", null, h("b", null, "Pick deliveries. "), me.team
