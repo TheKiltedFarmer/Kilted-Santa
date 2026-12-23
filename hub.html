@@ -1608,6 +1608,7 @@ function famCard(f) {
         h("div", { class: "row" }, h("h3", { text: famLabel(f) }), statusBadge(f.status, f),
           !isSwing(f) && f.status !== "Pending review" && f.status !== "Available" && f.status !== "Delivered" ? h("span", { class: "badge b-role", text: "🎁 " + f.gift }) : null,
           spotBadge(f),
+          bagBadge(f),
           f.pickup ? h("span", { class: "badge", text: "🗓️ " + slotLabel(f.pickup) }) : null,
           f.inArea && f.inArea !== "Yes" ? h("span", { class: "badge b-red", text: "Outside area" }) : null,
           f.flag ? h("span", { class: "badge b-red", text: "⚠️ Flagged" }) : null,
@@ -1697,6 +1698,9 @@ function famBody(f) {
     })),
     f.adopter ? h("div", { class: "small", style: "margin-top:8px" }, "Adopted by ", h("b", null, f.adopter), f.connection ? " · " + f.connection : "", f.giftPlan ? " · " + f.giftPlan : "") : null,
     isSwing(f) ? null : spotEditor(f),
+    !isSwing(f) && ["Adopted", "Delivered"].includes(f.status) ? h("div", { class: "row", style: "gap:6px;margin-top:8px;align-items:center" },
+      h("span", { class: "small", style: "font-weight:700", text: "🛍️ Bags checked in: " + bagCount(f) }),
+      h("button", { class: "btn ghost sm", onclick: () => go("routes", { routeLane: "checkin", bagFind: f.id }) }, "📥 Check in bags")) : null,
     f.pickup || (me.isAdopt && wantsPickup(f)) ? h("div", { class: "stack", style: "gap:6px;margin-top:10px" },
       h("div", { class: "small", style: "font-weight:700" }, "🗓️ Gift pickup: ", h("span", { style: "font-weight:400", text: f.pickup ? slotLabel(f.pickup) + (isSlot(f.pickup) && S.settings.pickup ? " · " + S.settings.pickup.day : "") : "no time picked yet" })),
       me.isAdopt ? pickupEditor(f) : null) : null));
@@ -1955,11 +1959,13 @@ function viewRoutes() {
     h("button", { class: "chip", "aria-pressed": String(lane === "adopter"), onclick: () => { ui.routeLane = "adopter"; render(true); } },
       "🎁 Adopter deliveries (" + adopterDel.filter(f => f.status !== "Delivered").length + " to go)"),
     h("button", { class: "chip", "aria-pressed": String(lane === "map"), onclick: () => { ui.routeLane = "map"; render(true); } }, "📍 Gift map"),
+    h("button", { class: "chip", "aria-pressed": String(lane === "checkin"), onclick: () => { ui.routeLane = "checkin"; render(true); } }, "📥 Bag check-in"),
     h("button", { class: "chip", "aria-pressed": String(lane === "pickups"), onclick: () => { ui.routeLane = "pickups"; render(true); } },
       "🗓️ Pickups (" + S.families.filter(f => f.pickup && f.status !== "Removed").length + " booked)"));
-  const how = routeHowTo(quiet);
+  const how = h("div", { class: "stack" }, routeHowTo(quiet), sleighCard());
   if (lane === "map") return giftMap(laneChips, how);
   if (lane === "pickups") return pickupSchedule(laneChips, how);
+  if (lane === "checkin") return bagCheckin(laneChips);
   if (lane === "adopter") return adopterDeliveries(adopterDel, h("div", { class: "stack" }, how, laneChips));
   if (lane === "quiet") return quietDropoffs(quiet, laneChips, how);
   const teams = teamNames().filter(t => !isRun(t));
@@ -2210,7 +2216,7 @@ function giftMap(laneChips, how) {
   const who = f => {
     const left = f.status !== "Delivered";
     return h("button", { class: "chip", style: left ? "" : "opacity:.5;text-decoration:line-through", title: left ? "" : "Delivered", onclick: () => goFamily(f.id) },
-      f.id + (f.delivery === "Adopter" || f.handedOff ? " 🎁" : needsDrop(f) ? " 📦" : " 🎅"));
+      f.id + (f.delivery === "Adopter" || f.handedOff ? " 🎁" : needsDrop(f) ? " 📦" : " 🎅") + (bagCount(f) ? " · " + bagCount(f) + "🛍️" : ""));
   };
   const finder = h("input", { type: "search", placeholder: "Family # (like 12 or KS-012)", value: ui.spotFind || "", style: "flex:1 1 160px;width:auto",
     oninput: e => { ui.spotFind = e.target.value; clearTimeout(giftMap.t); giftMap.t = setTimeout(() => { render(true); const el = $("#spot-find"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 250); } });
@@ -2231,6 +2237,117 @@ function giftMap(laneChips, how) {
       h("h3", { style: "font-size:18px", text: "❓ Wrapped, but no zone set (" + notPlaced.length + ")" }),
       h("p", { class: "small muted", style: "margin:0", text: "Tap a family, then tap the zone their gifts are in." }),
       h("div", { class: "row", style: "gap:6px" }, notPlaced.sort((a, b) => a.id.localeCompare(b.id)).map(who))) : null);
+}
+/* ---------- 📥 Bag check-in ----------
+   At the Old Church: type the family number on the bag, tap +1 (or +2, +3...). Each check-in is logged.
+   The family's card, the Gift map and the pickup schedule all show how many bags are in. */
+const bagCount = f => (f.bags || []).reduce((a, b) => a + (Number(b.n) || 0), 0);
+const bagBadge = f => { const n = bagCount(f); return n ? h("span", { class: "badge", style: "background:#e6f0ff;color:#1c3d7a", text: "🛍️ " + n + (n === 1 ? " bag" : " bags") }) : null; };
+function findFam(q) {
+  const d = String(q || "").trim().toUpperCase().replace(/\s/g, "");
+  const m = d.match(/^(?:#|KS-?|FAMILY)?0*(\d{1,3})$/);
+  if (!m) return null;
+  return S.families.find(f => /^KS-/.test(f.id) && Number(f.id.slice(3)) === Number(m[1])) || null;
+}
+function bagCheckin(laneChips) {
+  const f = findFam(ui.bagFind);
+  const inp = h("input", { type: "search", id: "bag-find", inputmode: "numeric", placeholder: "Family # on the bag (like 12 or KS-012)", value: ui.bagFind || "",
+    style: "flex:1 1 200px;width:auto;font-size:20px;padding:10px",
+    oninput: e => { ui.bagFind = e.target.value; clearTimeout(bagCheckin.t); bagCheckin.t = setTimeout(() => { render(true); const el = $("#bag-find"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 300); } });
+  const note = h("input", { type: "text", maxlength: 120, placeholder: "Note (optional): e.g. 2 big boxes, from Sandy", style: "flex:1 1 220px;width:auto" });
+  const add = n => async e => { if (await act(e.currentTarget, "bag_checkin", { familyId: f.id, n, note: note.value.trim() })) note.value = ""; };
+  // everything checked in, newest first
+  const recent = [];
+  S.families.forEach(x => (x.bags || []).forEach(b => recent.push({ f: x, b })));
+  recent.sort((a, b) => String(b.b.when).localeCompare(String(a.b.when)));
+  const totalBags = S.families.reduce((a, x) => a + bagCount(x), 0);
+  const famsIn = S.families.filter(x => bagCount(x) > 0).length;
+  const waiting = S.families.filter(x => x.status === "Adopted" && x.delivery !== "Adopter" && !x.handedOff && !isSwing(x) && bagCount(x) === 0 && !giftReady(x))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  return h("div", { class: "stack" },
+    h("div", { class: "section-title", style: "margin-top:0" }, h("h2", null, "Delivery routes")),
+    laneChips,
+    h("div", { class: "banner" }, "📥 When bags or boxes of gifts come in, type the family number from the label and tap how many. Then tap the zone where you set them down. Everything is logged with your name and the time."),
+    h("div", { class: "card stack", style: "border:2px solid var(--green)" },
+      h("div", { class: "row" }, inp),
+      !ui.bagFind ? h("div", { class: "small muted", text: "Type a family number to check bags in." })
+      : !f ? h("div", { class: "small", style: "color:#b00020", text: "No family with that number. Check the label, or put the bag aside and ask in chat." })
+      : h("div", { class: "stack", style: "gap:8px" },
+          h("div", { class: "row", style: "align-items:center" },
+            h("span", { style: "font-size:24px;font-weight:800", text: f.id }), statusBadge(f.status, f), spotBadge(f), bagBadge(f) || h("span", { class: "badge", text: "no bags yet" })),
+          h("div", { class: "small muted", text: plural((f.kids || []).length, "kid", "kids") + " · 🎁 " + f.gift + (f.adopter && me.isAdopt ? " · from " + f.adopter : "") +
+            (f.delivery === "Adopter" || f.handedOff ? " · ⚠️ adopter is delivering this one themselves" : f.status === "Delivered" ? " · ⚠️ already delivered" : "") }),
+          note,
+          h("div", { class: "row", style: "gap:8px" },
+            [1, 2, 3, 4].map(n => h("button", { class: "btn", style: "font-size:18px;min-width:64px", onclick: add(n) }, "+" + n)),
+            bagCount(f) ? h("button", { class: "btn ghost sm", onclick: add(-1) }, "−1 (oops)") : null),
+          spotEditor(f),
+          (f.bags || []).length ? h("div", { class: "tiny muted", text: f.bags.slice(-4).reverse().map(b => (b.n > 0 ? "+" : "") + b.n + " · " + firstName(b.who) + " · " + ago(b.when) + (b.note ? " · " + b.note : "")).join("   |   ") }) : null)),
+    h("div", { class: "card row" }, h("b", { text: totalBags + " bags in" }), h("span", { class: "small muted", text: " for " + plural(famsIn, "family", "families") + (waiting.length ? " · " + waiting.length + " adopted families have nothing in yet" : "") })),
+    recent.length ? h("div", { class: "card stack" }, h("h3", { style: "font-size:18px", text: "🕒 Latest check-ins" }),
+      recent.slice(0, 25).map(({ f: x, b }) => h("div", { class: "small row", style: "gap:6px" },
+        h("a", { href: "#", style: "font-weight:800", onclick: e => { e.preventDefault(); ui.bagFind = x.id; render(true); window.scrollTo({ top: 0, behavior: "smooth" }); } }, x.id),
+        h("span", { text: (b.n > 0 ? "+" : "") + b.n + (Math.abs(b.n) === 1 ? " bag" : " bags") + " · " + firstName(b.who) + " · " + ago(b.when) + (b.note ? " · " + b.note : "") })))) : null,
+    waiting.length ? h("div", { class: "card stack" }, h("h3", { style: "font-size:18px", text: "⏳ Adopted, nothing checked in yet (" + waiting.length + ")" }),
+      h("p", { class: "small muted", style: "margin:0", text: "The crew delivers these, but no bags have been checked in and gifts aren't marked wrapped. Tap one if its bags are here." }),
+      h("div", { class: "row", style: "gap:6px" }, waiting.map(x => h("button", { class: "chip", onclick: () => { ui.bagFind = x.id; render(true); window.scrollTo({ top: 0, behavior: "smooth" }); } }, x.id)))) : null);
+}
+/* ---------- 🛷 Santa tracker ----------
+   A Santa taps "Share my sleigh" and keeps the hub open on their phone. About once a minute it sends
+   where they are. Families on that team's route watch the sleigh on their sign-up page (rounded to
+   about half a mile). It stops when they tap Stop, close the hub, or 15 minutes after the last update. */
+const sleigh = { on: false, watch: null, last: 0, wake: null, err: "", sent: 0 };
+function sleighSend(pos) {
+  const now = Date.now();
+  if (now - sleigh.last < 50000) return;
+  sleigh.last = now;
+  const c = cred || memCred;
+  postHub({ type: "hub", action: "santa_loc", login: c.login, code: c.code, lat: pos.coords.latitude, lng: pos.coords.longitude }, 1)
+    .then(r => { if (r && r.ok) { sleigh.sent = now; sleigh.err = ""; } else { sleigh.err = (r && r.error) || "Couldn't send"; } if (ui.tab === "routes") render(false); })
+    .catch(() => {});
+}
+async function sleighWake() {
+  try { if (navigator.wakeLock && sleigh.on) sleigh.wake = await navigator.wakeLock.request("screen"); } catch (e) {}
+}
+function sleighStart() {
+  if (!navigator.geolocation) { toast("This phone can't share its location.", true); return; }
+  sleigh.on = true; sleigh.err = ""; sleigh.last = 0;
+  sleigh.watch = navigator.geolocation.watchPosition(sleighSend, e => {
+    sleigh.err = e.code === 1 ? "Location is blocked. Allow location for this site in your phone's settings, then tap Share again." : "Can't find your location yet…";
+    if (e.code === 1) sleighStop(true);
+    render(true);
+  }, { enableHighAccuracy: true, maximumAge: 20000, timeout: 60000 });
+  sleighWake();
+  toast("📡 Your families can see the sleigh! Keep the hub open.");
+  render(true);
+}
+function sleighStop(quiet) {
+  if (sleigh.watch !== null) navigator.geolocation.clearWatch(sleigh.watch);
+  sleigh.watch = null; sleigh.on = false;
+  try { if (sleigh.wake) sleigh.wake.release(); } catch (e) {} sleigh.wake = null;
+  const c = cred || memCred;
+  if (c) postHub({ type: "hub", action: "santa_loc", login: c.login, code: c.code, off: true }, 1).catch(() => {});
+  if (!quiet) { toast("Sleigh sharing stopped."); render(true); }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && sleigh.on) sleighWake(); });
+function sleighCard() {
+  if (!me.team) return null;
+  const live = (S.settings && S.settings.sleighs) || {};
+  const mine = Object.keys(live).find(t => t.toLowerCase() === me.team.toLowerCase());
+  const others = Object.keys(live).filter(t => t !== mine);
+  const stops = S.families.filter(f => (f.team || "").trim().toLowerCase() === me.team.trim().toLowerCase() && f.status === "Adopted").length;
+  return h("div", { class: "card stack", style: "border:2px solid #c0392b" },
+    h("div", { class: "row" },
+      h("h3", { style: "font-size:18px", text: "🛷 Santa tracker" }),
+      sleigh.on ? h("span", { class: "badge b-red", text: "📡 Sharing" + (sleigh.sent ? " · sent " + ago(new Date(sleigh.sent).toISOString()) : "…") })
+        : mine ? h("span", { class: "badge", text: "📡 " + me.team + " is live (" + firstName(live[mine].by) + ")" }) : null,
+      sleigh.on ? h("button", { class: "btn ghost sm", style: "margin-left:auto", onclick: () => sleighStop() }, "⏹ Stop sharing")
+        : h("button", { class: "btn red sm", style: "margin-left:auto", onclick: sleighStart }, "📡 Share my sleigh")),
+    h("p", { class: "small muted", style: "margin:0", text: sleigh.on
+      ? "Keep the hub open on this phone while you drive (it keeps the screen awake). The " + plural(stops, "family", "families") + " on " + me.team + "'s route can watch the sleigh, rounded to about half a mile. Tap Stop when you're done."
+      : "Heading out? Tap Share and the " + plural(stops, "family", "families") + " on " + me.team + "'s route can watch your sleigh coming on their sign-up page. Only your route's families see it, and only about half a mile close, never exact. It turns off when you tap Stop or close the hub." }),
+    sleigh.err ? h("div", { class: "small", style: "color:#b00020", text: sleigh.err }) : null,
+    others.length ? h("div", { class: "tiny muted", text: "Also live: " + others.join(", ") }) : null);
 }
 /* ---------- gift pickups at the Old Church ----------
    Families who said no to a Santa visit book a 15-minute time on their sign-up page.
@@ -2308,6 +2425,7 @@ function pickupSchedule(laneChips, how) {
   const famRow = f => h("div", { class: "row", style: "gap:6px;align-items:center;" + (f.status === "Delivered" ? "opacity:.55" : "") },
     h("a", { href: "#", style: "font-weight:800", onclick: e => { e.preventDefault(); goFamily(f.id); } }, f.id),
     spotBadge(f) || h("span", { class: "badge", text: "📍 no zone yet" }),
+    bagBadge(f),
     h("span", { class: "small muted", text: plural((f.kids || []).length, "kid", "kids") + " · 🎁 " + f.gift }),
     f.status === "Delivered"
       ? h("span", { class: "small", style: "margin-left:auto" }, "✅ Picked up ", h("button", { class: "linkish tiny", onclick: e => act(e.currentTarget, "fam_gift", { familyId: f.id, step: "Wrapped" }) }, "undo"))
