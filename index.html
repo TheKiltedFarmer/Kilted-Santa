@@ -422,6 +422,13 @@
             <label class="choice"><input type="radio" name="santaVisit" value="Drop off quietly / arrange pickup"><div><b>Quiet drop-off</b><span>Or we'll arrange a pickup.</span></div></label>
           </div>
         </div>
+        <div style="margin-top:14px">
+          <span class="f" style="font-weight:700">Who wraps the gifts?</span>
+          <div class="choices cols" style="margin-top:8px">
+            <label class="choice"><input type="radio" name="wrap" value="Please wrap them for us" checked><div><b>Please wrap them</b><span>Our ELVES wrap everything.</span></div></label>
+            <label class="choice"><input type="radio" name="wrap" value="We'll wrap them ourselves"><div><b>We'll wrap them</b><span>Gifts come unwrapped, so you can wrap them yourself.</span></div></label>
+          </div>
+        </div>
       </fieldset>
 
       <label class="choice" style="margin-top:18px">
@@ -937,7 +944,7 @@ $("#f-family").addEventListener("submit", e => {
     kids, household: val(f, "household"), story: val(f, "story"),
     hardship: val(f, "hardship"), sharePermission: radio(f, "sharePermission"),
     photo: strip(uploads.photo), proof: strip(uploads.proof),
-    privateNotes: val(f, "privateNotes"), santaVisit: radio(f, "santaVisit"), consent: true
+    privateNotes: val(f, "privateNotes"), santaVisit: radio(f, "santaVisit"), wrap: radio(f, "wrap"), consent: true
   }, res => {
     const tag = document.createElement("div");
     tag.className = "famno"; tag.textContent = "Family " + (res.familyNumber || "");
@@ -1024,6 +1031,7 @@ function renderFamilies() {
       c.append(r);
     });
     if (f.household) { const h = el("div", "household"); h.append(el("b", null, "For the household: ")); h.append(document.createTextNode(f.household)); c.append(h); }
+    if (f.wrapSelf) c.append(el("div", "household", "🎀 This family would like to wrap the gifts themselves. Please leave them unwrapped."));
     if (f.story) c.append(el("div", "story", "“" + f.story + "”"));
     const act = el("div", "actions");
     const b = el("button", "btn", "Adopt Family " + f.id); b.type = "button";
@@ -1115,6 +1123,7 @@ function wishListNode(f, extraLines) {
     box.append(r);
   });
   if (f.household) { const hh = el("div", "household"); hh.append(el("b", null, "For the household: ")); hh.append(document.createTextNode(f.household)); box.append(hh); }
+  if (f.wrapSelf) box.append(el("div", "household", "🎀 This family would like to wrap the gifts themselves. Please leave them unwrapped (a roll of wrapping paper is a welcome extra!)."));
   if (f.story) box.append(el("div", "story", "“" + f.story + "”"));
   (extraLines || []).forEach(t => box.append(el("p", "hint", t)));
   const acts = el("div", "actions no-print");
@@ -1445,6 +1454,8 @@ function meDraw(res, savedMsg) {
   }
   // 4a. Santa tracker (families on a Santa's route)
   if (res.tracker) parts.splice(1, 0, meTracker(res));
+  // 4c. Who wraps the gifts (the family can change their mind until the gifts are wrapped)
+  if (res.wrapSelf !== undefined) parts.push(meWrap(res));
   // 4b. Gift pickup time (families picking up at the church instead of a Santa visit)
   if (res.pickup) parts.push(mePickup(res));
   // 5. Christmas photos (once they're adopted)
@@ -1458,6 +1469,15 @@ function meDraw(res, savedMsg) {
   out.replaceChildren(...parts);
   const signup = $("#f-family"); if (signup) signup.hidden = true;   // so nobody signs up twice by accident
   if (savedMsg) st.scrollIntoView({ block: "start", behavior: "smooth" });
+}
+function meWrap(res) {
+  const card = el("div", "card");
+  card.append(el("h3", null, "🎀 Who wraps the gifts?"));
+  card.append(el("p", null, res.wrapSelf ? "You'd like to wrap them yourselves, so the gifts will come unwrapped." : "Our ELVES will wrap your gifts."));
+  const b = el("button", "btn ghost small", res.wrapSelf ? "Actually, please wrap them for us" : "We'd rather wrap them ourselves"); b.type = "button";
+  b.addEventListener("click", async () => { b.disabled = true; try { const r = await meCall({ type: "family_wrap", on: !res.wrapSelf }); if (r && r.ok) meDraw(r, r.msg); else b.disabled = false; } catch (e) { b.disabled = false; } });
+  card.append(b);
+  return card;
 }
 // 🎅 Santa tracker: when the family's Santa shares their sleigh, show it on a little map (about half a mile
 // off on purpose), how far away it is, and how many stops are ahead. Refreshes every minute.
