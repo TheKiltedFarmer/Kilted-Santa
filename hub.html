@@ -495,6 +495,23 @@ async function refresh(loud) {
    We remember your tab, open families, filters and scroll spot, and keep a copy of the hub
    for this browser tab only, so you land right back where you were instead of starting over. */
 const PLACE_KEY = "ks-hub-place", CACHE_KEY = "ks-hub-cache";
+/* ---------- stay up to date ----------
+   Phones keep an old copy of this page for a while. Every few minutes (and when you come back to the tab)
+   the hub checks for a newer version and quietly reloads itself, keeping your spot. */
+const HUB_BUILD = "2026-12-23-1";
+async function checkForUpdate() {
+  try {
+    const txt = await (await fetch(location.pathname + "?build=" + Date.now(), { cache: "no-store" })).text();
+    const m = txt.match(/const HUB_BUILD = "([^"]+)"/);
+    if (!m || m[1] === HUB_BUILD) return;
+    if (typeof isEditing === "function" && isEditing()) return;   // never yank the page while someone's typing
+    if (typeof sleigh !== "undefined" && sleigh.on) return;          // or while a Santa is sharing their sleigh
+    savePlace(); try { sessionStorage.removeItem(CACHE_KEY); } catch (e) {}
+    location.reload();
+  } catch (e) {}
+}
+setInterval(() => { if (document.visibilityState === "visible") checkForUpdate(); }, 5 * 60e3);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForUpdate(); });
 function savePlace() {
   try {
     localStorage.setItem(PLACE_KEY, JSON.stringify({ t: Date.now(), y: window.scrollY, tab: ui.tab, famFilter: ui.famFilter, famSearch: ui.famSearch,
@@ -546,8 +563,17 @@ function firstName(n) {
 }
 // The random route rides with the Lead Santa. If he renamed his team (e.g. "Santa Justin"),
 // follow him, and fold any stops still filed under the old name into his team.
+// Sheets turns "Wed, Dec 23" into a full date ("Wed Dec 23 2026 00:00:00 GMT-0500"). Put it back the way the hub writes it.
+function tidyDays() {
+  (S.families || []).forEach(f => {
+    if (!f.day || !/GMT|\d{4}-\d\d-\d\dT/.test(f.day)) return;
+    const d = new Date(f.day); if (isNaN(d)) return;
+    f.day = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) + (d.getMonth() === 11 && d.getDate() === 24 ? " (Christmas Eve)" : "");
+  });
+}
 function fixRandomRoute() {
   if (!S || !S.crew) return;
+  tidyDays();
   const old = String(S.randomRoute || "").trim(), lo = old.toLowerCase();
   if (S.crew.some(c => c.access === "Approved" && (c.team || "").trim().toLowerCase() === lo)) return;
   const lead = S.crew.find(c => c.access === "Approved" && c.team && /^justin\b/i.test(c.name || "") && c.randomOk)
