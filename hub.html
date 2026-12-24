@@ -498,7 +498,7 @@ const PLACE_KEY = "ks-hub-place", CACHE_KEY = "ks-hub-cache";
 /* ---------- stay up to date ----------
    Phones keep an old copy of this page for a while. Every few minutes (and when you come back to the tab)
    the hub checks for a newer version and quietly reloads itself, keeping your spot. */
-const HUB_BUILD = "2026-12-23-1";
+const HUB_BUILD = "2026-12-24-1";
 async function checkForUpdate() {
   try {
     const txt = await (await fetch(location.pathname + "?build=" + Date.now(), { cache: "no-store" })).text();
@@ -2579,6 +2579,7 @@ function pickupSchedule(laneChips, how) {
   const pickedN = booked.filter(f => f.status === "Delivered").length;
   const famRow = f => h("div", { class: "row", style: "gap:6px;align-items:center;" + (f.status === "Delivered" ? "opacity:.55" : "") },
     h("a", { href: "#", style: "font-weight:800", onclick: e => { e.preventDefault(); goFamily(f.id); } }, f.id),
+    (f.parent || f.pickupName) ? h("span", { style: "font-weight:700", text: f.parent || f.pickupName }) : null,
     spotBadge(f) || h("span", { class: "badge", text: "📍 no zone yet" }),
     bagBadge(f),
     h("span", { class: "small muted", text: plural((f.kids || []).length, "kid", "kids") + " · 🎁 " + f.gift }),
@@ -2590,6 +2591,15 @@ function pickupSchedule(laneChips, how) {
     how, laneChips,
     h("div", { class: "banner" }, "🗓️ Gift pickups: " + (cfg ? cfg.day + " at " + cfg.place : "") + ". Families who asked for a quiet drop-off pick a 15-minute time on their sign-up page (up to " + (cfg ? cfg.perSlot : 3) + " families per time). When a family arrives, find their number below, grab the gifts from their zone, and tap ✅ Picked up."),
     h("div", { class: "card row" }, h("b", { text: booked.length + " booked" }), h("span", { class: "small muted", text: " · " + pickedN + " picked up · " + notYet.length + " haven't picked a time" })),
+    (() => {   // At the door: type a name or family number to find who's here
+      const q = (ui.pickFind || "").trim().toLowerCase();
+      const hits = q ? booked.concat(notYet).filter(f => (f.parent || f.pickupName || "").toLowerCase().includes(q) || f.id.toLowerCase().replace("ks-", "").replace(/^0+/, "") === q.replace(/^#?(ks-?)?0*/, "") || f.id.toLowerCase() === q) : [];
+      const inp = h("input", { type: "search", id: "pick-find", placeholder: "🔍 Who's here? Type a name or family #", value: ui.pickFind || "", style: "font-size:18px;padding:10px",
+        oninput: e => { ui.pickFind = e.target.value; clearTimeout(pickupSchedule.t); pickupSchedule.t = setTimeout(() => { render(true); const el = $("#pick-find"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 300); } });
+      return h("div", { class: "card stack", style: "border:2px solid var(--green)" }, inp,
+        q ? (hits.length ? hits.map(f => h("div", { class: "stack", style: "gap:2px" }, h("div", { class: "small", style: "font-weight:700", text: "🗓️ " + (f.pickup ? slotLabel(f.pickup) : "no time picked") }), famRow(f)))
+          : h("div", { class: "small muted", text: "No pickup family matches that." })) : null);
+    })(),
     me.isAdopt ? pickupEmailer() : null,
     cfg ? h("div", { class: "card stack" }, cfg.slots.map((sl, i) => {
       const list = bySlot[sl] || [];
